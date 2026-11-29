@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 export const MAX_GLOBAL_RULES_LENGTH = 4000;
-const identity = 'CCM 提供电脑与项目操作工具。首次使用前先调用 get_global_rules 读取并遵守当前全局规则。';
+const identity = 'CCM 提供电脑与项目操作工具。每个对话仅需在首次使用 CCM 前调用 get_global_rules 读取全局规则，后续沿用。';
 const defaults = fs.readFileSync(new URL('./default-global-rules.txt', import.meta.url), 'utf8').trim();
 
 function normalize(value) {
