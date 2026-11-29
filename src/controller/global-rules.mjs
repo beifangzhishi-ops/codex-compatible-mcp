@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 export const MAX_GLOBAL_RULES_LENGTH = 4000;
-const identity = "CCM provides MCP tools for connected computers and project workflows. The Host chooses and sequences peer tools; use each tool's description for task-specific routing and invocation.";
+const identity = 'CCM 提供电脑与项目操作工具。首次使用前先调用 get_global_rules 读取并遵守当前全局规则。';
 const defaults = fs.readFileSync(new URL('./default-global-rules.txt', import.meta.url), 'utf8').trim();
 
 function normalize(value) {
@@ -33,8 +33,7 @@ export class GlobalRules {
   }
 
   instructions() {
-    const { text } = this.read();
-    return text ? identity + '\n' + text : identity;
+    return identity;
   }
 
   save(value, revision) {

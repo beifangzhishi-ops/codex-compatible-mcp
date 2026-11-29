@@ -108,29 +108,15 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
 
   try {
     await client.connect(transport);
-    assert.match(client.getInstructions(), /CCM provides MCP tools for connected computers/);
-    assert.match(client.getInstructions(), /Host chooses and sequences peer tools/);
-    assert.match(client.getInstructions(), /keyboard\/mouse automation/);
-    assert.doesNotMatch(client.getInstructions(), /resident\/long-running processes|visible console windows/);
-    assert.doesNotMatch(client.getInstructions(), /rg --files/);
-    assert.match(client.getInstructions(), /available proxy/);
-    assert.match(client.getInstructions(), /historical compatibility/);
-    assert.match(client.getInstructions(), /obsolete implementations, names and references/);
-    assert.match(client.getInstructions(), /without defensive phrasing/);
-    assert.match(client.getInstructions(), /Read applicable AGENTS.md/);
-    assert.match(client.getInstructions(), /Maintain project README.md/);
-    assert.match(client.getInstructions(), /verified absolute executable and file paths/);
-    assert.match(client.getInstructions(), /Prefer root-cause fixes/);
-    assert.doesNotMatch(client.getInstructions(), /code review findings first|retain actual uncertainty/i);
-    assert.doesNotMatch(client.getInstructions(), /list_projects|workspace_handle|write_stdin|plan_patch|publish|conversation|ExecPolicy|run_as_admin|request_approval|verification code/i,
-      'tool-specific instructions must not pollute every tool discovery entry');
-    assert.ok(client.getInstructions().length < 1600, 'Controller introduction should contain only Host defaults and server identity');
+    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。首次使用前先调用 get_global_rules 读取并遵守当前全局规则。');
+    const rules = await client.callTool({ name: 'get_global_rules', arguments: {} });
+    assert.equal(rules.content[0].text, runtime.globalRules.read().text);
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, registry.list().map((tool) => tool.name).sort());
-    assert.equal(names.length, 18);
+    assert.equal(names.length, 19);
     assert.equal(names.includes('create_projectless_handle'), false);
-    for (const name of ['list_workers',
+    for (const name of ['list_workers', 'get_global_rules',
       'plan_patch','plan_read','restart','import_chatgpt_file','conversation','publish',
       'transfer']) {
       assert.ok(names.includes(name), name + ' must be a top-level MCP tool');

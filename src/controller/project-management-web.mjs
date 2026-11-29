@@ -37,7 +37,7 @@ function fullAccessSection(grants, csrf) {
   return body+'</section>';
 }
 function globalRulesSection(rules, csrf) {
-  return '<section><h2>全局规则</h2><p class="muted">保存后新 MCP 连接立即读取最新规则，无需重启 CCM；已有连接须重新初始化才能获取更新。</p>'+
+  return '<section><h2>全局规则</h2><p class="muted">保存后，下次调用 get_global_rules 即读取最新规则，无需重启 CCM 或刷新工具。</p>'+
     form('rules_save',csrf,hidden('revision',rules.revision)+'<label>模型全局规则<textarea name="rules" rows="10" maxlength="'+MAX_GLOBAL_RULES_LENGTH+'" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #bac4d1;border-radius:8px;resize:vertical">\n'+escape(rules.text)+'</textarea></label>','保存规则')+'</section>';
 }
 function dashboard(data, session, grants, rules) {
@@ -104,7 +104,7 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
       if (action === 'rules_save') {
         try {
           globalRules.save(params.get('rules'), params.get('revision'));
-          session.flash = {message:'全局规则已保存，新 MCP 连接立即生效。'};
+          session.flash = {message:'全局规则已保存，下次读取立即生效。'};
         } catch(error) { session.flash={error:String(error?.message||error)}; }
         redirect(res); return;
       }

@@ -7,7 +7,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { GlobalRules } from '../src/controller/global-rules.mjs';
 import { createHttpController } from '../src/controller/mcp-http-server.mjs';
-import { ToolRegistry } from '../src/tools/tool-registry.mjs';
+import { createToolRegistry } from '../src/tools/index.mjs';
+
+const ENTRY = 'CCM 提供电脑与项目操作工具。首次使用前先调用 get_global_rules 读取并遵守当前全局规则。';
 
 test('global rules persist, reject stale or invalid saves and preserve empty rules', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccm-rules-'));
@@ -25,18 +27,18 @@ test('global rules persist, reject stale or invalid saves and preserve empty rul
     assert.deepEqual(rules.read(), changed);
     rules.save('', changed.revision);
     assert.equal(new GlobalRules({ stateFile }).read().text, '');
-    assert.match(rules.instructions(), /CCM provides MCP tools/);
+    assert.equal(rules.instructions(), ENTRY);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
-test('new MCP initialization reads saved rules without restarting or changing tools', async () => {
+test('fixed MCP introduction and live rule reads in existing and new sessions', async () => {
   const globalRules = new GlobalRules();
-  const toolRegistry = new ToolRegistry();
-  toolRegistry.register({ name: 'probe', description: 'A fixed probe', inputSchema: {}, handler: async () => ({ content: [] }) });
+  const runtime = { globalRules, async close() {} };
+  const { registry: toolRegistry } = createToolRegistry(runtime);
   const controller = createHttpController({
-    runtime: { globalRules, async close() {} },
+    runtime,
     toolRegistry,
     port: 0,
   });
@@ -50,14 +52,20 @@ test('new MCP initialization reads saved rules without restarting or changing to
   }
   try {
     const first = await connect();
-    const original = first.getInstructions();
+    assert.equal(first.getInstructions(), ENTRY);
     const tools = await first.listTools();
-    globalRules.save('New rule', globalRules.read().revision);
+    assert.equal(tools.tools.find(t => t.name === 'get_global_rules').annotations.readOnlyHint, true);
+    const read = async (client) => (await client.callTool({ name: 'get_global_rules', arguments: {} })).content[0].text;
+    assert.equal(await read(first), globalRules.read().text);
+    const changed = '中文规则\n' + '规则'.repeat(1900);
+    globalRules.save(changed, globalRules.read().revision);
+    assert.equal(await read(first), changed);
     const second = await connect();
-    assert.match(second.getInstructions(), /New rule/);
-    assert.doesNotMatch(second.getInstructions(), /historical compatibility/);
-    assert.equal(first.getInstructions(), original);
+    assert.equal(second.getInstructions(), ENTRY);
+    assert.equal(await read(second), changed);
     assert.deepEqual(await second.listTools(), tools);
+    globalRules.save('', globalRules.read().revision);
+    assert.equal(await read(first), '');
   } finally {
     for (const client of clients) await client.close();
     await controller.close();
