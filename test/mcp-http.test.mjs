@@ -108,7 +108,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
 
   try {
     await client.connect(transport);
-    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。每个对话仅需在首次使用 CCM 前调用 get_global_rules 读取全局规则，后续沿用。');
+    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。每个对话仅需在首次使用 CCM 前调用 get_global_rules 读取全局规则，后续轮次直接沿用，无需再次读取。');
     const rules = await client.callTool({ name: 'get_global_rules', arguments: {} });
     assert.equal(rules.content[0].text, runtime.globalRules.read().text);
     const listed = await client.listTools();
