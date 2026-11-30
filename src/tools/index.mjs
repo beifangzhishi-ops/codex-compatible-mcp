@@ -12,7 +12,7 @@ export function createToolRegistry(runtime) {
     inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     handler: async () => ({
-      content: [{ type: 'text', text: runtime.globalRules.read().text }],
+      content: [{ type: 'text', text: '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text }],
     }),
   });
   registerPlanTools(registry, runtime);

@@ -9,7 +9,8 @@ import { GlobalRules } from '../src/controller/global-rules.mjs';
 import { createHttpController } from '../src/controller/mcp-http-server.mjs';
 import { createToolRegistry } from '../src/tools/index.mjs';
 
-const ENTRY = 'CCM 提供电脑与项目操作工具。每个对话仅需在首次使用 CCM 前调用 get_global_rules 读取全局规则，后续轮次直接沿用，无需再次读取。';
+const ENTRY = 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。';
+const PREFIX = '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n';
 
 test('global rules persist, reject stale or invalid saves and preserve empty rules', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccm-rules-'));
@@ -54,18 +55,25 @@ test('fixed MCP introduction and live rule reads in existing and new sessions', 
     const first = await connect();
     assert.equal(first.getInstructions(), ENTRY);
     const tools = await first.listTools();
-    assert.equal(tools.tools.find(t => t.name === 'get_global_rules').annotations.readOnlyHint, true);
-    const read = async (client) => (await client.callTool({ name: 'get_global_rules', arguments: {} })).content[0].text;
-    assert.equal(await read(first), globalRules.read().text);
+    const ruleTool = tools.tools.find(t => t.name === 'get_global_rules');
+    assert.equal(ruleTool.annotations.readOnlyHint, true);
+    assert.equal(ruleTool.description, '读取当前 CCM 全局规则，无需工作区或参数。');
+    const read = async (client) => {
+      const result = await client.callTool({ name: 'get_global_rules', arguments: {} });
+      assert.notEqual(result.isError, true);
+      return result.content[0].text;
+    };
+    assert.equal(await read(first), PREFIX + globalRules.read().text);
     const changed = '中文规则\n' + '规则'.repeat(1900);
     globalRules.save(changed, globalRules.read().revision);
-    assert.equal(await read(first), changed);
+    assert.equal(await read(first), PREFIX + changed);
     const second = await connect();
     assert.equal(second.getInstructions(), ENTRY);
-    assert.equal(await read(second), changed);
+    assert.equal(await read(second), PREFIX + changed);
     assert.deepEqual(await second.listTools(), tools);
     globalRules.save('', globalRules.read().revision);
-    assert.equal(await read(first), '');
+    assert.equal(await read(first), PREFIX);
+    assert.equal(globalRules.read().text, '');
   } finally {
     for (const client of clients) await client.close();
     await controller.close();

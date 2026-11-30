@@ -108,9 +108,9 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
 
   try {
     await client.connect(transport);
-    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。每个对话仅需在首次使用 CCM 前调用 get_global_rules 读取全局规则，后续轮次直接沿用，无需再次读取。');
+    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。');
     const rules = await client.callTool({ name: 'get_global_rules', arguments: {} });
-    assert.equal(rules.content[0].text, runtime.globalRules.read().text);
+    assert.equal(rules.content[0].text, '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text);
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, registry.list().map((tool) => tool.name).sort());
