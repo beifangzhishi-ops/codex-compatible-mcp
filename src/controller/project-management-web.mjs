@@ -8,16 +8,58 @@ const token = () => randomBytes(32).toString('base64url');
 const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
-const script = "document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='已复制'}catch{b.textContent='请手动复制'}});document.querySelectorAll('[data-remove]').forEach(f=>f.onsubmit=()=>confirm('确认注销该项目？文件不会删除，旧句柄将失效。'));";
+const script = `
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='已复制'}catch{b.textContent='请手动复制'}});
+document.querySelectorAll('[data-remove]').forEach(f=>f.onsubmit=()=>confirm('确认注销该项目？文件不会删除，旧句柄将失效。'));
+const forms=[...document.querySelectorAll('[data-handle]')];
+let active=document.querySelector('.handle-result:not([hidden])'), timer;
+function dismiss(){clearTimeout(timer);if(active){active.hidden=true;active.querySelector('code').textContent='';active=null;}}
+function show(panel,message,text='',copied=false){
+  dismiss();active=panel;panel.hidden=false;
+  panel.querySelector('[data-status]').textContent=message;
+  const code=panel.querySelector('code');code.textContent=text;code.hidden=!text;
+  panel.querySelector('[data-recopy]').hidden=!text;
+  if(copied)timer=setTimeout(dismiss,12000);
+}
+async function copyText(text){try{await navigator.clipboard.writeText(text);return true;}catch{return false;}}
+document.querySelectorAll('.handle-result').forEach(panel=>{
+  panel.querySelector('[data-dismiss]').onclick=()=>dismiss();
+  panel.querySelector('[data-recopy]').onclick=async()=>{
+    const text=panel.querySelector('code').textContent;
+    const copied=await copyText(text);
+    if(active===panel)show(panel,copied?'已复制到剪贴板':'自动复制失败，请手动复制下方文本',text,copied);
+  };
+});
+forms.forEach(form=>form.onsubmit=async event=>{
+  event.preventDefault();dismiss();
+  const button=form.querySelector('button'),panel=form.closest('.project').querySelector('.handle-result');
+  forms.forEach(f=>f.querySelector('button').disabled=true);button.textContent='复制中…';
+  try{
+    const pending=fetch('/',{method:'POST',body:new URLSearchParams(new FormData(form))}).then(async response=>{
+      if(!response.ok)throw Error('获取句柄失败，请刷新页面后重试。');
+      const result=await response.json();if(result.error)throw Error(result.error);return result.handleText;
+    });
+    // Start the clipboard operation during the click gesture, including on WebKit.
+    let clipboard;
+    try{if(typeof ClipboardItem==='function'&&navigator.clipboard?.write){const blob=pending.then(text=>new Blob([text],{type:'text/plain'}));blob.catch(()=>{});clipboard=navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]).then(()=>true,()=>false);}}catch{}
+    const text=await pending;
+    const copied=(clipboard&&await clipboard)||await copyText(text);
+    show(panel,copied?'已复制到剪贴板':'自动复制失败，请手动复制下方文本',text,copied);
+  }catch(error){show(panel,error.message||'获取句柄失败');}
+  finally{forms.forEach(f=>f.querySelector('button').disabled=false);button.textContent='复制句柄';}
+});`;
 const scriptHash = createHash('sha256').update(script).digest('base64');
 const style = 'body{font:16px system-ui,sans-serif;background:#f5f6f8;color:#18212e;margin:0}main{max-width:760px;margin:auto;padding:20px 16px 48px}header{display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:26px;margin:12px 0}h2{font-size:19px;margin:0 0 14px}p{line-height:1.5;margin:8px 0}section,article{background:white;border:1px solid #dce1e8;border-radius:12px;padding:16px;margin:14px 0}article{padding:12px;background:#fafbfc}small,.muted{color:#536274;overflow-wrap:anywhere}label{display:block;margin:10px 0}input,select,button{font:inherit;border-radius:8px;border:1px solid #bac4d1;padding:10px;box-sizing:border-box}input,select{width:100%;background:white}button{background:#253f67;color:white;cursor:pointer;border:0}button.secondary{background:#e6eaf0;color:#18212e}button.danger{background:#fce9e7;color:#8d2424}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions form{margin:0}.notice{background:#e8f4eb;border-color:#a7cfb0}.error{background:#fff0ef;border-color:#e4ada7}code{display:block;overflow-wrap:anywhere;user-select:all;padding:10px;background:#f0f2f5;border-radius:6px}a{color:#274d87}';
-const projectStyle = '.project{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:8px 0}.project-info{flex:1;min-width:0}.project-info strong{display:block;overflow-wrap:anywhere}.project-path{display:block;white-space:nowrap;overflow-x:auto;overflow-y:hidden;overflow-wrap:normal;margin:3px 0 0;font-size:14px;line-height:1.4}.project .actions{flex:none;flex-wrap:nowrap;gap:6px;margin:0}.project .actions button{white-space:nowrap;padding:8px;font-size:14px}';
+const projectStyle = '.project{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;margin:8px 0}.project-info{flex:1;min-width:0}.project-info strong{display:block;overflow-wrap:anywhere}.project-path{display:block;white-space:nowrap;overflow-x:auto;overflow-y:hidden;overflow-wrap:normal;margin:3px 0 0;font-size:14px;line-height:1.4}.project .actions{flex:none;flex-wrap:nowrap;gap:6px;margin:0}.project .actions button{white-space:nowrap;padding:8px;font-size:14px}.handle-result{flex:0 0 100%;min-width:0;font-size:14px}.handle-result code{white-space:pre-wrap;margin:6px 0}.handle-result [hidden]{display:none}.handle-result button{padding:5px 8px;font-size:14px}button:disabled{opacity:.6;cursor:wait}';
 const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-"+scriptHash+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...headers});
+  res.writeHead(status, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-"+scriptHash+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...headers});
   res.end(html(body));
 }
 function redirect(res, headers = {}) { res.writeHead(303, {Location:'/', 'Cache-Control':'no-store',...headers}); res.end(); }
+function json(res, value) { res.writeHead(200, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(JSON.stringify(value)); }
+function handleText(result) { return `CCM 项目：${result.workspace_id}（${result.environment_id}）\nworkspace_handle: ${result.workspace_handle}`; }
+function handleResult(text='') { return '<div class="handle-result"'+(text?'':' hidden')+'><div role="status" data-status>'+(text?'项目已注册，可复制句柄':'')+'</div><code'+(text?'':' hidden')+'>'+escape(text)+'</code><div class="actions"><button type="button" class="secondary" data-recopy'+(text?'':' hidden')+'>复制</button><button type="button" class="secondary" data-dismiss>关闭</button></div></div>'; }
 function hidden(name,value) { return '<input type="hidden" name="'+escape(name)+'" value="'+escape(value)+'">'; }
 function form(action, csrf, fields, label, extra='', buttonClass='') {
   return '<form method="post" action="/" '+extra+'>'+hidden('csrf',csrf)+hidden('action',action)+fields+'<button class="'+buttonClass+'">'+label+'</button></form>';
@@ -43,10 +85,11 @@ function globalRulesSection(rules, csrf) {
 function dashboard(data, session, grants, rules) {
   const flash = session.flash;
   session.flash = null;
+  const registered = session.registered;
+  session.registered = null;
   let body = '<header><h1>CCM 管理</h1>'+'</header><p class="muted">注册项目、复制句柄、注销项目。注销仅撤销注册和句柄，不删除文件。</p>';
   if(flash) {
     body += '<section class="'+(flash.error?'error':'notice')+'"><p>'+escape(flash.error || flash.message)+'</p>';
-    if(flash.handleText) body += '<code style="white-space:pre-wrap">'+escape(flash.handleText)+'</code><div class="actions"><button data-copy="'+escape(flash.handleText)+'">复制句柄</button></div>';
     body += '</section>';
   }
   body += fullAccessSection(grants, session.csrf);
@@ -56,7 +99,8 @@ function dashboard(data, session, grants, rules) {
     if(env.state !== 'normal') { body += '<p>'+escape(env.abnormal_reason || env.project_discovery_error || '机器不可用')+'</p></section>'; continue; }
     for (const p of env.projects || []) {
       const fields=hidden('environment_id',env.id)+hidden('workspace_id',p.project_id);
-      body += '<article class="project"><div class="project-info"><strong>'+escape(p.project_id)+'</strong><div class="muted project-path" tabindex="0">'+escape(p.root)+'</div></div><div class="actions">'+form('handle',session.csrf,fields,'获取句柄')+form('remove',session.csrf,fields,'注销','data-remove','danger')+'</div></article>';
+      const text=registered?.environment_id===env.id&&registered.workspace_id===p.project_id?handleText(registered):'';
+      body += '<article class="project"><div class="project-info"><strong>'+escape(p.project_id)+'</strong><div class="muted project-path" tabindex="0">'+escape(p.root)+'</div></div><div class="actions">'+form('handle',session.csrf,fields,'复制句柄','data-handle')+form('remove',session.csrf,fields,'注销','data-remove','danger')+'</div>'+handleResult(text)+'</article>';
     }
     const hints = env.project_directory_hints || [];
     if(hints.length) body += '<p class="muted">常用目录：'+hints.map(escape).join(' · ')+'</p>';
@@ -126,12 +170,18 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
       const perform=async()=>{
         try {
           const result=await manage(runtime,action,args);
-          session.flash=result.workspace_handle ? {message:'项目句柄已就绪',handleText:`CCM 项目：${result.workspace_id}（${result.environment_id}）\nworkspace_handle: ${result.workspace_handle}`} : {message:'项目已注销，文件已保留。'};
-        } catch(error) { session.flash={error:String(error?.message||error)}; }
+          if(action==='handle'){json(res,{handleText:handleText(result)});return;}
+          if(action==='register')session.registered=result;
+          else session.flash={message:'项目已注销，文件已保留。'};
+        } catch(error) {
+          const message=String(error?.message||error);
+          if(action==='handle'){json(res,{error:message});return;}
+          session.flash={error:message};
+        }
       };
       actions=actions.then(perform,perform);
       await actions;
-      redirect(res);
+      if(action!=='handle')redirect(res);
     } catch { if(!res.headersSent)send(res,500,'管理页请求失败。');else res.destroy(); }
   });
   return server;

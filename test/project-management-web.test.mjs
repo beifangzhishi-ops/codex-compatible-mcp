@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createProjectManagementServer } from '../src/controller/project-management-web.mjs';
 import { WebFullAccess } from '../src/controller/web-full-access.mjs';
 import { GlobalRules } from '../src/controller/global-rules.mjs';
+import { chromium } from 'playwright-core';
 
 test('project management page opens without login, accepts tracking parameters and protects actions against CSRF', async () => {
   const calls=[];
@@ -12,8 +13,8 @@ test('project management page opens without login, accepts tracking parameters a
   const globalRules=new GlobalRules();
   const server=createProjectManagementServer({webFullAccess:grants,globalRules},{
     port:4193, publicOrigin:'https://owner.example.ts.net:4193',
-    list:async()=>{listCalls++;return {environments:[{id:'worker',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'},{project_id:'260923',root:'C:\\中期答辩260923'}]}]};},
-    manage:async(_,action,args)=>{calls.push({action,args});return {workspace_handle:'00000000-0000-4000-8000-000000000001',workspace_id:action==='register'?'new & project':args.workspace_id,environment_id:args.environment_id};}
+    list:async()=>{listCalls++;return {environments:[{id:'worker',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'},{project_id:'260923',root:'C:\\中期答辩260923'},...(calls.some(c=>c.action==='register')?[{project_id:'new & project',root:'C:\\new & project'}]:[])]},{id:'other',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'}]}]};},
+    manage:async(_,action,args)=>{calls.push({action,args});if(args.workspace_id==='missing')throw Error('Project missing');return {workspace_handle:'00000000-0000-4000-8000-000000000001',workspace_id:action==='register'?'new & project':args.workspace_id,environment_id:args.environment_id};}
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
@@ -38,6 +39,11 @@ test('project management page opens without login, accepts tracking parameters a
     assert.match(dashboard,/\.project-info\{flex:1;min-width:0\}/);
     assert.match(dashboard,/\.project-path\{[^}]*white-space:nowrap;overflow-x:auto/);
     assert.match(dashboard,/\.project \.actions\{flex:none;flex-wrap:nowrap/);
+    assert.match(dashboard,/<form method="post" action="\/" data-handle>/);
+    assert.match(dashboard,/复制句柄<\/button>/);
+    assert.doesNotMatch(dashboard,/获取句柄<\/button>/);
+    assert.match(dashboard,/<div class="handle-result" hidden>/);
+    assert.match(landing.headers.get('content-security-policy'),/connect-src 'self'/);
     assert.match(dashboard,/name="action" value="register"/);
     assert.doesNotMatch(dashboard,/name="action" value="(?:create|existing)"/);
     assert.doesNotMatch(dashboard,/<input name="workspace_id"/);
@@ -73,24 +79,80 @@ test('project management page opens without login, accepts tracking parameters a
     assert.equal((await post({action:'grant_revoke',csrf,grant_id:grant.full_access_grant_id},{Cookie:cookie})).status,303);
     assert.throws(()=>grants.authorize(grant.full_access_grant_id),/unknown or expired/);
     assert.deepEqual(grants.list(),[]);
-    assert.equal((await post({action:'handle',csrf,environment_id:'worker',workspace_id:'demo'},{Cookie:cookie})).status,303);
+    const beforeHandle=listCalls;
+    const handleResponse=await post({action:'handle',csrf,environment_id:'worker',workspace_id:'demo'},{Cookie:cookie});
+    assert.equal(handleResponse.status,200);
+    assert.equal(handleResponse.headers.get('content-type'),'application/json; charset=utf-8');
+    assert.equal(handleResponse.headers.get('cache-control'),'no-store');
     assert.equal(calls.length,1);
     const handleText='CCM 项目：demo（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001';
+    assert.deepEqual(JSON.parse(await handleResponse.text()),{handleText});
+    assert.equal(listCalls,beforeHandle);
     const handlePage=await (await get({Cookie:cookie})).text();
-    assert.ok(handlePage.includes('<code style="white-space:pre-wrap">'+handleText+'</code>'));
-    assert.ok(handlePage.includes('data-copy="'+handleText+'"'));
+    assert.doesNotMatch(handlePage,/00000000-0000-4000-8000-000000000001|项目句柄已就绪/);
+    const missing=await post({action:'handle',csrf,environment_id:'worker',workspace_id:'missing'},{Cookie:cookie});
+    assert.deepEqual(JSON.parse(await missing.text()),{error:'Project missing'});
     assert.equal((await post({action:'register',csrf,environment_id:'worker',path:'C:\\new & project'},{Cookie:cookie})).status,303);
     const registeredPage=await (await get({Cookie:cookie})).text();
-    assert.ok(registeredPage.includes('data-copy="CCM 项目：new &amp; project（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001"'));
+    assert.match(registeredPage,/<article class="project"><div class="project-info"><strong>new &amp; project<\/strong>[^]*?<div class="handle-result"><div role="status" data-status>项目已注册，可复制句柄<\/div><code>CCM 项目：new &amp; project（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001<\/code>/);
+    assert.doesNotMatch(await (await get({Cookie:cookie})).text(),/00000000-0000-4000-8000-000000000001/);
     const remoteHost='owner.example.ts.net:4193';
     const remote=await get({Host:remoteHost},'/?utm_source=chatgpt.com');
     assert.equal(remote.status,200);
     assert.match(remote.headers.get('set-cookie'),/; Secure/);
     const remoteCookie=remote.headers.get('set-cookie').split(';')[0];
     const remoteCsrf=(await remote.text()).match(/name="csrf" value="([^"]+)"/)[1];
-    assert.equal((await post({action:'handle',csrf:remoteCsrf,environment_id:'worker',workspace_id:'demo'},{Host:remoteHost,Origin:'https://'+remoteHost,Cookie:remoteCookie})).status,303);
-    assert.equal(calls.length,3);
+    const remoteHandle=await post({action:'handle',csrf:remoteCsrf,environment_id:'other',workspace_id:'demo'},{Host:remoteHost,Origin:'https://'+remoteHost,Cookie:remoteCookie});
+    assert.equal(remoteHandle.status,200);
+    assert.deepEqual(JSON.parse(await remoteHandle.text()),{handleText:handleText.replace('（worker）','（other）')});
+    assert.equal(calls.length,4);
     assert.equal((await get({},'/not-found')).status,404);
     assert.equal((await get({Host:'evil.example'})).status,404);
   }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('browser copies inline, clears success and retains a manual fallback on clipboard denial', {skip:!process.env.CCM_TEST_MANAGEMENT_BROWSER}, async()=>{
+  const probe=http.createServer();
+  await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
+  const port=probe.address().port;
+  await new Promise(resolve=>probe.close(resolve));
+  const server=createProjectManagementServer({webFullAccess:new WebFullAccess(),globalRules:new GlobalRules()},{port,
+    list:async()=>({environments:[{id:'worker',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'},{project_id:'second',root:'C:\\second'}]}]}),
+    manage:async(_,action,args)=>({workspace_id:args.workspace_id,environment_id:args.environment_id,workspace_handle:'00000000-0000-4000-8000-000000000001'})
+  });
+  await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  let browser;
+  try{
+    browser=await chromium.launch({executablePath:process.env.CCM_TEST_MANAGEMENT_BROWSER,headless:true});
+    const context=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width:390,height:844}});
+    const page=await context.newPage();
+    const url='http://127.0.0.1:'+port+'/';
+    const handleText='CCM 项目：demo（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001';
+    await page.goto(url);
+    await page.clock.install();
+    const row=page.locator('.project').nth(0),panel=row.locator('.handle-result');
+    await row.getByRole('button',{name:'复制句柄',exact:true}).click();
+    await panel.getByText('已复制到剪贴板',{exact:true}).waitFor();
+    assert.equal(await panel.locator('code').textContent(),handleText);
+    assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replaceAll('\r\n','\n'),handleText);
+    assert.equal(await page.locator('.handle-result:visible').count(),1);
+    const info=await row.locator('.project-info').boundingBox(),box=await panel.boundingBox();
+    assert.ok(box.y>=info.y+info.height);
+    assert.equal(page.url(),url);
+    await page.clock.fastForward(12000);
+    assert.equal(await panel.isVisible(),false);
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{write:()=>Promise.reject(Error('denied')),writeText:()=>Promise.reject(Error('denied'))},configurable:true}));
+    await row.getByRole('button',{name:'复制句柄',exact:true}).click();
+    await panel.getByText('自动复制失败，请手动复制下方文本',{exact:true}).waitFor();
+    assert.equal(await panel.locator('code').textContent(),handleText);
+    await page.clock.fastForward(20000);
+    assert.equal(await panel.isVisible(),true);
+    const second=page.locator('.project').nth(1);
+    await second.getByRole('button',{name:'复制句柄',exact:true}).click();
+    await second.getByText('自动复制失败，请手动复制下方文本',{exact:true}).waitFor();
+    assert.equal(await panel.isVisible(),false);
+    assert.equal(await second.locator('code').textContent(),handleText.replace('demo','second'));
+    await second.getByRole('button',{name:'关闭',exact:true}).click();
+    assert.equal(await page.locator('.handle-result:visible').count(),0);
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 });
