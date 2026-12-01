@@ -46,7 +46,7 @@ function dashboard(data, session, grants, rules) {
   let body = '<header><h1>CCM 管理</h1>'+'</header><p class="muted">注册项目、复制句柄、注销项目。注销仅撤销注册和句柄，不删除文件。</p>';
   if(flash) {
     body += '<section class="'+(flash.error?'error':'notice')+'"><p>'+escape(flash.error || flash.message)+'</p>';
-    if(flash.handle) body += '<code>'+escape(flash.handle)+'</code><div class="actions"><button data-copy="'+escape(flash.handle)+'">复制句柄</button></div>';
+    if(flash.handleText) body += '<code style="white-space:pre-wrap">'+escape(flash.handleText)+'</code><div class="actions"><button data-copy="'+escape(flash.handleText)+'">复制句柄</button></div>';
     body += '</section>';
   }
   body += fullAccessSection(grants, session.csrf);
@@ -126,7 +126,7 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
       const perform=async()=>{
         try {
           const result=await manage(runtime,action,args);
-          session.flash=result.workspace_handle ? {message:'项目句柄已就绪',handle:result.workspace_handle} : {message:'项目已注销，文件已保留。'};
+          session.flash=result.workspace_handle ? {message:'项目句柄已就绪',handleText:`CCM 项目：${result.workspace_id}（${result.environment_id}）\nworkspace_handle: ${result.workspace_handle}`} : {message:'项目已注销，文件已保留。'};
         } catch(error) { session.flash={error:String(error?.message||error)}; }
       };
       actions=actions.then(perform,perform);

@@ -13,7 +13,7 @@ test('project management page opens without login, accepts tracking parameters a
   const server=createProjectManagementServer({webFullAccess:grants,globalRules},{
     port:4193, publicOrigin:'https://owner.example.ts.net:4193',
     list:async()=>{listCalls++;return {environments:[{id:'worker',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'},{project_id:'260923',root:'C:\\中期答辩260923'}]}]};},
-    manage:async(_,action,args)=>{calls.push({action,args});return {workspace_handle:'00000000-0000-4000-8000-000000000001'};}
+    manage:async(_,action,args)=>{calls.push({action,args});return {workspace_handle:'00000000-0000-4000-8000-000000000001',workspace_id:action==='register'?'new & project':args.workspace_id,environment_id:args.environment_id};}
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
@@ -75,7 +75,13 @@ test('project management page opens without login, accepts tracking parameters a
     assert.deepEqual(grants.list(),[]);
     assert.equal((await post({action:'handle',csrf,environment_id:'worker',workspace_id:'demo'},{Cookie:cookie})).status,303);
     assert.equal(calls.length,1);
-    assert.match(await (await get({Cookie:cookie})).text(),/00000000-0000-4000-8000-000000000001/);
+    const handleText='CCM 项目：demo（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001';
+    const handlePage=await (await get({Cookie:cookie})).text();
+    assert.ok(handlePage.includes('<code style="white-space:pre-wrap">'+handleText+'</code>'));
+    assert.ok(handlePage.includes('data-copy="'+handleText+'"'));
+    assert.equal((await post({action:'register',csrf,environment_id:'worker',path:'C:\\new & project'},{Cookie:cookie})).status,303);
+    const registeredPage=await (await get({Cookie:cookie})).text();
+    assert.ok(registeredPage.includes('data-copy="CCM 项目：new &amp; project（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001"'));
     const remoteHost='owner.example.ts.net:4193';
     const remote=await get({Host:remoteHost},'/?utm_source=chatgpt.com');
     assert.equal(remote.status,200);
@@ -83,7 +89,7 @@ test('project management page opens without login, accepts tracking parameters a
     const remoteCookie=remote.headers.get('set-cookie').split(';')[0];
     const remoteCsrf=(await remote.text()).match(/name="csrf" value="([^"]+)"/)[1];
     assert.equal((await post({action:'handle',csrf:remoteCsrf,environment_id:'worker',workspace_id:'demo'},{Host:remoteHost,Origin:'https://'+remoteHost,Cookie:remoteCookie})).status,303);
-    assert.equal(calls.length,2);
+    assert.equal(calls.length,3);
     assert.equal((await get({},'/not-found')).status,404);
     assert.equal((await get({Host:'evil.example'})).status,404);
   }finally{await new Promise(resolve=>server.close(resolve));}

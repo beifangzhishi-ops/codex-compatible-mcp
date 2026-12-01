@@ -24,7 +24,7 @@ The `exec_command` tool description requires every resident/long-running process
 
 The `exec_command` description also carries the upstream Codex search preference: use `rg` for text and `rg --files` for file discovery when available, with alternatives when `rg` is missing. Source: OpenAI Codex [`codex-rs/models-manager/prompt.md`](https://github.com/openai/codex/blob/a0d5b0a661db3b34cd87bdf1c93736b90fd3694b/codex-rs/models-manager/prompt.md), commit `a0d5b0a661db3b34cd87bdf1c93736b90fd3694b`, Shell commands. This guidance belongs to the shell tool, not the global MCP introduction, and changes no execution or approval behavior.
 
-The owner project-management webpage displays registered project roots and the optional controller.project_directory_hints for each connected Worker. Project rows use compact cards with right-aligned action buttons and single-line, horizontally scrollable paths. Directory hints are display-only and never authorize execution.
+The owner project-management webpage displays registered project roots and the optional controller.project_directory_hints for each connected Worker. Project rows use compact cards with right-aligned action buttons and single-line, horizontally scrollable paths. Copying a project handle includes the registered project name, Worker identity and the `workspace_handle: <UUID>` field for direct model use. Directory hints are display-only and never authorize execution.
 
 `test/global-rules.test.mjs` checks the fixed entry and complete live rule reads across existing and new sessions. `test/mcp-http.test.mjs` checks the entry, tool discovery, permission/approval constraints and description budgets. Keep longer capability-specific procedures in their tool descriptions, not in the global introduction.
 
