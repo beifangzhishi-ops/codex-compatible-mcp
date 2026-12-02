@@ -34,6 +34,8 @@ test('project management page opens without login, accepts tracking parameters a
     const dashboard=await landing.text();
     assert.match(dashboard,/demo/);
     assert.match(dashboard,/C:\\中期答辩260923/);
+    assert.match(dashboard,/id="project-search" type="search"/);
+    assert.match(dashboard,/\.project\[hidden\]\{display:none\}/);
     assert.equal(landing.headers.get('content-type'),'text/html; charset=utf-8');
     assert.match(dashboard,/<article class="project"><div class="project-info"><strong>demo<\/strong><div class="muted project-path" tabindex="0">C:\\demo<\/div><\/div><div class="actions">/);
     assert.match(dashboard,/\.project-info\{flex:1;min-width:0\}/);
@@ -117,7 +119,7 @@ test('browser copies inline, clears success and retains a manual fallback on cli
   const port=probe.address().port;
   await new Promise(resolve=>probe.close(resolve));
   const server=createProjectManagementServer({webFullAccess:new WebFullAccess(),globalRules:new GlobalRules()},{port,
-    list:async()=>({environments:[{id:'worker',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'},{project_id:'second',root:'C:\\second'}]}]}),
+    list:async()=>({environments:[{id:'worker',state:'normal',projects:[{project_id:'demo',root:'C:\\demo'},{project_id:'second',root:'C:\\second'}]},{id:'other',state:'normal',projects:[{project_id:'demo-other',root:'D:\\中文目录\\demo-other'}]}]}),
     manage:async(_,action,args)=>({workspace_id:args.workspace_id,environment_id:args.environment_id,workspace_handle:'00000000-0000-4000-8000-000000000001'})
   });
   await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
@@ -129,8 +131,25 @@ test('browser copies inline, clears success and retains a manual fallback on cli
     const url='http://127.0.0.1:'+port+'/';
     const handleText='CCM 项目：demo（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001';
     await page.goto(url);
+    const search=page.getByRole('searchbox',{name:'搜索项目'});
+    const visible=page.locator('.project:visible .project-info strong');
+    await search.fill(' DEMO ');
+    assert.deepEqual(await visible.allTextContents(),['demo','demo-other']);
+    assert.equal(await page.locator('#project-search-status').textContent(),'匹配 2 / 3 个项目');
+    await search.fill('中文目录');
+    assert.deepEqual(await visible.allTextContents(),['demo-other']);
+    await search.fill('missing');
+    assert.equal(await visible.count(),0);
+    assert.equal(await page.locator('#project-search-status').textContent(),'未找到匹配的项目');
+    assert.equal(await page.getByRole('button',{name:'注册项目'}).count(),2);
+    assert.equal(await page.getByRole('button',{name:'保存规则'}).isVisible(),true);
+    await search.fill('');
+    assert.equal(await visible.count(),3);
+    assert.equal(await page.locator('#project-search-status').textContent(),'');
+    assert.equal(page.url(),url);
     await page.clock.install();
     const row=page.locator('.project').nth(0),panel=row.locator('.handle-result');
+    await search.fill('demo');
     await row.getByRole('button',{name:'复制句柄',exact:true}).click();
     await panel.getByText('已复制到剪贴板',{exact:true}).waitFor();
     assert.equal(await panel.locator('code').textContent(),handleText);
@@ -141,6 +160,7 @@ test('browser copies inline, clears success and retains a manual fallback on cli
     assert.equal(page.url(),url);
     await page.clock.fastForward(12000);
     assert.equal(await panel.isVisible(),false);
+    await search.fill('');
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{write:()=>Promise.reject(Error('denied')),writeText:()=>Promise.reject(Error('denied'))},configurable:true}));
     await row.getByRole('button',{name:'复制句柄',exact:true}).click();
     await panel.getByText('自动复制失败，请手动复制下方文本',{exact:true}).waitFor();

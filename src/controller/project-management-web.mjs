@@ -9,6 +9,24 @@ const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
 const script = `
+const projectSearch=document.querySelector('#project-search');
+if(projectSearch){
+  const projects=[...document.querySelectorAll('.project')];
+  const status=document.querySelector('#project-search-status');
+  const filter=()=>{
+    const query=projectSearch.value.trim().toLowerCase();
+    let count=0;
+    for(const project of projects){
+      const name=project.querySelector('.project-info strong').textContent.toLowerCase();
+      const path=project.querySelector('.project-path').textContent.toLowerCase();
+      project.hidden=!!query&&!name.includes(query)&&!path.includes(query);
+      if(!project.hidden)count++;
+    }
+    status.textContent=query?(count?'匹配 '+count+' / '+projects.length+' 个项目':'未找到匹配的项目'):'';
+  };
+  projectSearch.addEventListener('input',filter);
+  filter();
+}
 document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='已复制'}catch{b.textContent='请手动复制'}});
 document.querySelectorAll('[data-remove]').forEach(f=>f.onsubmit=()=>confirm('确认注销该项目？文件不会删除，旧句柄将失效。'));
 const forms=[...document.querySelectorAll('[data-handle]')];
@@ -51,7 +69,8 @@ forms.forEach(form=>form.onsubmit=async event=>{
 const scriptHash = createHash('sha256').update(script).digest('base64');
 const style = 'body{font:16px system-ui,sans-serif;background:#f5f6f8;color:#18212e;margin:0}main{max-width:760px;margin:auto;padding:20px 16px 48px}header{display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:26px;margin:12px 0}h2{font-size:19px;margin:0 0 14px}p{line-height:1.5;margin:8px 0}section,article{background:white;border:1px solid #dce1e8;border-radius:12px;padding:16px;margin:14px 0}article{padding:12px;background:#fafbfc}small,.muted{color:#536274;overflow-wrap:anywhere}label{display:block;margin:10px 0}input,select,button{font:inherit;border-radius:8px;border:1px solid #bac4d1;padding:10px;box-sizing:border-box}input,select{width:100%;background:white}button{background:#253f67;color:white;cursor:pointer;border:0}button.secondary{background:#e6eaf0;color:#18212e}button.danger{background:#fce9e7;color:#8d2424}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions form{margin:0}.notice{background:#e8f4eb;border-color:#a7cfb0}.error{background:#fff0ef;border-color:#e4ada7}code{display:block;overflow-wrap:anywhere;user-select:all;padding:10px;background:#f0f2f5;border-radius:6px}a{color:#274d87}';
 const projectStyle = '.project{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;margin:8px 0}.project-info{flex:1;min-width:0}.project-info strong{display:block;overflow-wrap:anywhere}.project-path{display:block;white-space:nowrap;overflow-x:auto;overflow-y:hidden;overflow-wrap:normal;margin:3px 0 0;font-size:14px;line-height:1.4}.project .actions{flex:none;flex-wrap:nowrap;gap:6px;margin:0}.project .actions button{white-space:nowrap;padding:8px;font-size:14px}.handle-result{flex:0 0 100%;min-width:0;font-size:14px}.handle-result code{white-space:pre-wrap;margin:6px 0}.handle-result [hidden]{display:none}.handle-result button{padding:5px 8px;font-size:14px}button:disabled{opacity:.6;cursor:wait}';
-const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
+const searchStyle = '.project[hidden]{display:none}.project-search{margin:14px 0}.project-search input{margin-top:6px}.project-search-status:not(:empty){display:block;margin-top:6px}';
+const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
 function send(res, status, body, headers = {}) {
   res.writeHead(status, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-"+scriptHash+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...headers});
   res.end(html(body));
@@ -94,6 +113,7 @@ function dashboard(data, session, grants, rules) {
   }
   body += fullAccessSection(grants, session.csrf);
   body += globalRulesSection(rules, session.csrf);
+  body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small id="project-search-status" class="project-search-status" role="status"></small></div>';
   for (const env of data.environments) {
     body += '<section><h2>'+escape(env.name || env.id)+'</h2><p class="muted">'+escape(env.id)+' · '+escape(env.state)+'</p>';
     if(env.state !== 'normal') { body += '<p>'+escape(env.abnormal_reason || env.project_discovery_error || '机器不可用')+'</p></section>'; continue; }
