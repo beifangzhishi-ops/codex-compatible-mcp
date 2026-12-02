@@ -7,6 +7,8 @@ the BMGCTL tool response (which intentionally redacts signed URLs).
 import argparse
 import json
 import time
+import socket
+import secrets
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -15,6 +17,21 @@ DEFAULT_OUTPUT = Path(__file__).resolve().parents[2] / ".cache" / "bilibili-down
 PROJECTLESS_OUTPUT = ".bilibili-dash-urls.json"
 OUTPUT = DEFAULT_OUTPUT
 ORIGIN = "https://www.bilibili.com"
+
+
+class ExclusiveHTTPServer(HTTPServer):
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(2)
+        return connection, address
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -31,14 +48,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_OPTIONS(self):
-        if self.path != "/dash" or self.headers.get("Origin") != ORIGIN:
+        if self.path != self.server.handoff_path or self.headers.get("Origin") != ORIGIN:
             return self.respond(403)
         self.respond(204)
 
     def do_POST(self):
-        if self.path != "/dash" or self.headers.get("Origin") != ORIGIN:
+        if self.path != self.server.handoff_path or self.headers.get("Origin") != ORIGIN:
             return self.respond(403)
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self.respond(400)
         if not 0 < length <= 65536:
             return self.respond(413)
         try:
@@ -59,8 +79,8 @@ class Handler(BaseHTTPRequestHandler):
             }), encoding="utf-8")
         except (ValueError, KeyError, TypeError):
             return self.respond(400)
-        self.server.completed = True
         self.respond(204)
+        self.server.completed = True
 
     def log_message(self, *_):
         pass
@@ -73,11 +93,12 @@ if __name__ == "__main__":
     if args.projectless_handoff:
         OUTPUT = Path.cwd() / PROJECTLESS_OUTPUT
     OUTPUT.unlink(missing_ok=True)
-    with HTTPServer(("127.0.0.1", 8765), Handler) as server:
+    with ExclusiveHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.timeout = 2
         server.completed = False
         stop_at = time.monotonic() + 180
-        print("BRIDGE_READY 127.0.0.1:8765", flush=True)
+        server.handoff_path = "/dash/" + secrets.token_urlsafe(24)
+        print(f"BRIDGE_READY http://127.0.0.1:{server.server_port}{server.handoff_path}", flush=True)
         while not server.completed and time.monotonic() < stop_at:
             server.handle_request()
-        print("BRIDGE_RECEIVED" if server.completed else "BRIDGE_TIMED_OUT", flush=True)
+    print("BRIDGE_RECEIVED" if server.completed else "BRIDGE_TIMED_OUT", flush=True)
