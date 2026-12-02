@@ -141,6 +141,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     assert.match(toolDescription('publish'), /inspect actual screenshots/);
     assert.match(toolDescription('publish'), /withhold all links/);
     assert.match(toolDescription('conversation'), /chatgpt\.com\/share/);
+    assert.match(toolDescription('conversation'), /share\.gemini\.google/);
     assert.match(toolDescription('conversation'), /聊天分享链接/);
     assert.match(toolDescription('conversation'), /Do not use web search, browsing or BMG/);
     assert.match(toolDescription('request_approval'), /CCM executes the action directly after approval/);

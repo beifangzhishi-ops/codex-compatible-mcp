@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 import codex
+import gemini
 import share
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +42,8 @@ def codex_home():
 
 
 def canonical_url(url):
+    if gemini.share_id(url):
+        return "gemini", gemini.canonical_url(url)
     kind = share.share_source(url)
     u = urlparse(url)
     return kind, urlunparse(("https", "chatgpt.com", u.path.rstrip("/"), "", "", ""))
@@ -73,8 +76,12 @@ def import_share(args, env):
     branch = args.get("branch", "active")
     check(branch in ("active", "all"), "Invalid branch")
     kind, url = canonical_url(args["share_url"])
-    payload = share.fetch(url)
-    if kind == "codex":
+    payload = gemini.fetch(url) if kind == "gemini" else share.fetch(url)
+    if kind == "gemini":
+        title, records = gemini.parse(payload, gemini.share_id(url))
+        active = [r["id"] for r in records]
+        raw = {"snapshot": payload}
+    elif kind == "codex":
         original = json.loads(payload)
         records = codex.share_records(original)
         active = [r["id"] for r in records]
@@ -115,6 +122,8 @@ def import_share(args, env):
             for r in tool_records)
     if kind == 'chatgpt-rendered':
         doc['source_completeness'] = 'rendered-messages-only'
+    if kind == 'gemini':
+        doc['source_completeness'] = 'public-share-snapshot'
     save_atomic(store_path(digest), doc)
     present_ids = {record["id"] for record in records}
     return {"conversation_id": f"share:{env}:{digest}", "source_type": kind,
@@ -252,8 +261,8 @@ def metadata(doc):
             "last_modified_at": doc.get("last_modified_at"),
             "source_completeness": doc.get('source_completeness') or (
                 "local-log" if doc["source_type"] == "codex-local" else "public-share-snapshot"),
-            "upstream_tool_calls_available": False if doc['source_type'] == 'chatgpt-rendered' else None,
-            "alternative_branches_available": False if doc['source_type'] == 'chatgpt-rendered' else None,
+            "upstream_tool_calls_available": False if doc['source_type'] in ('chatgpt-rendered', 'gemini') else None,
+            "alternative_branches_available": False if doc['source_type'] in ('chatgpt-rendered', 'gemini') else None,
             **tool_audit_metadata(doc)}
 
 

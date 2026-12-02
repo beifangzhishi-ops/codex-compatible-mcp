@@ -351,16 +351,16 @@ export function registerSpecializedTools(registry, runtime) {
     provider: 'ccm-specialized',
     provenance: 'ccm-conversation-reader',
 
-    tags: ['chatgpt', 'codex', 'conversation', 'thread', 'share', 'import', 'read', 'export'],
+    tags: ['chatgpt', 'codex', 'gemini', 'conversation', 'thread', 'share', 'import', 'read', 'export'],
     environmentRequirements: { capabilities: ['exec'] },
     supportsParallel: true,
     description: [
-      "Read ChatGPT shared conversation links (聊天分享链接、共享对话), Codex shares and local Codex thread history. No workspace entry needed. For https://chatgpt.com/share/... or https://chatgpt.com/s/cx_... first import, then use conversation_id for thread/read, list or export. Re-import only to refresh.",
-      "Chat and Work share one web parser; Codex uses a separate parser. Serialized ChatGPT shares may redact tool outputs: check redacted_tool_result_count. Local Codex sessions accept bare UUID or codex://threads/<uuid> via thread_id, without importing or opening the app; environment_id chooses the owning Worker. Lists are paginated, exports support Markdown/JSON. Do not use web search, browsing or BMG to retrieve shares; unavailable upstream content cannot be reconstructed.",
+      "Read ChatGPT shared conversation links (聊天分享链接、共享对话), Gemini shares, Codex shares and local Codex thread history. No workspace entry needed. Import https://chatgpt.com/share/..., https://chatgpt.com/s/cx_..., https://share.gemini.google/..., https://gemini.google.com/share/... or https://g.co/gemini/share/..., then use conversation_id for thread/read, list or export. Re-import only to refresh.",
+      "Chat and Work share one web parser; Gemini and Codex have separate parsers. Serialized ChatGPT shares may redact tool outputs: check redacted_tool_result_count. Local Codex sessions accept bare UUID or codex://threads/<uuid> via thread_id, without importing or opening the app; environment_id chooses the owning Worker. Lists are paginated, exports support Markdown/JSON. Do not use web search, browsing or BMG to retrieve shares; unavailable upstream content cannot be reconstructed.",
     ].join('\n\n'),
     inputSchema: {
       action: z.enum(['import', 'thread/read', 'thread/turns/list', 'thread/items/list', 'export']),
-      share_url: z.string().url().optional().describe('Public ChatGPT or Codex share URL, required for import.'),
+      share_url: z.string().url().optional().describe('Public ChatGPT, Gemini or Codex share URL, required for import.'),
       proxy: z.string().url().optional().describe('Optional HTTP(S) proxy for importing a public shared conversation.'),
       conversation_id: z.string().min(1).optional().describe('Opaque conversation ID returned by import/read; also accepts a local Codex UUID or codex://threads/<uuid> deep link for direct reads.'),
       thread_id: z.string().min(1).optional().describe('Local Codex session UUID or official codex://threads/<uuid> deep link for read/list/export. Resolved on the selected Worker; no share import needed.'),

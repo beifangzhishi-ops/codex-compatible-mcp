@@ -9,6 +9,28 @@ import conversation as c
 
 
 class ConversationTests(unittest.TestCase):
+    def test_gemini_import_read_list_and_export(self):
+        from test_gemini import snapshot
+        url = "https://gemini.google.com/share/abc123"
+        with patch.object(c.gemini, "fetch", return_value=snapshot()):
+            result = c.execute({"action": "import", "share_url": url, "environment_id": "6v"})
+        self.assertEqual(result["source_type"], "gemini")
+        self.assertEqual(result["total_items"], 4)
+        args = {"conversation_id": result["conversation_id"], "environment_id": "6v"}
+        with patch.object(c.gemini, "fetch", side_effect=RuntimeError("Offline read refetched")):
+            info = c.execute(dict(args, action="thread/read"))
+            self.assertEqual(info["turn_count"], 2)
+            self.assertFalse(info["upstream_tool_calls_available"])
+            items = c.execute(dict(args, action="thread/items/list", limit=2))
+            self.assertEqual([r["role"] for r in items["items"]], ["user", "assistant"])
+            self.assertIsNotNone(items["next_cursor"])
+            for fmt in ("md", "json"):
+                result = c.execute(dict(args, action="export", format=fmt, mode="full"))
+                contents = Path(result["output_path"]).read_text(encoding="utf-8")
+                self.assertIn("第一个回答", contents)
+                if fmt == "json":
+                    self.assertEqual(json.loads(contents)["source_data"]["snapshot"], snapshot())
+
     def test_public_share_tool_records_report_redaction_not_original_output(self):
         def node(role, text, name=None):
             return {'parent': None, 'children': [], 'message': {
