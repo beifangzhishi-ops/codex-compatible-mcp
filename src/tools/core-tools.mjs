@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { withWorkspacePermissions } from './permission-context.mjs';
 import { APPROVAL_UI_URI } from '../ui/approval-app.mjs';
 import { VERIFICATION_INPUT_UI_URI } from '../ui/verification-input-app.mjs';
 
@@ -57,6 +58,8 @@ const UNIFIED_EXEC_OUTPUT_SCHEMA = {
   administrator_agent: z.boolean().optional(),
   run_as_admin: z.boolean().optional(),
   permission_hint: z.string().optional(),
+  permission_context: z.string().optional(),
+  execution_profile: z.enum(['read-only', 'workspace-write', 'full-access', 'admin-elevated']).optional(),
   action_failed: z.boolean().optional(),
   review_source: z.literal('guardian').optional(),
   review_outcome: z.enum(['allow', 'deny', 'error']).optional(),
@@ -73,7 +76,8 @@ function jsonResult(value) {
 
 function adminRetryHint(value) {
   if (value.exit_code === undefined || value.exit_code === 0 ||
-      value.approval_required || value.administrator_agent || value.run_as_admin) return null;
+      value.approval_required || value.administrator_agent || value.run_as_admin ||
+      value.execution_profile === 'admin-elevated') return null;
   const output = value.output || '';
   const protectedAdminPipe = output.toLowerCase().includes(
     '\\pipe\\protectedprefix\\administrators\\',
@@ -81,7 +85,7 @@ function adminRetryHint(value) {
   const explicitElevationError =
     /\b(?:ERROR_ELEVATION_REQUIRED|the requested operation requires elevation|a required privilege is not held by the client|this (?:command|operation) requires administrator privileges)\b/i.test(output);
   if (!protectedAdminPipe && !explicitElevationError) return null;
-  return 'Possible Windows administrator-token requirement. If the task authorizes this operation, consider retrying exec_command with run_as_admin=true (one-shot Guardian/human approval). This is distinct from sandbox_permissions=require_escalated; generic access, network or path errors are not sufficient evidence.';
+  return 'Possible Windows administrator-token requirement. If the task authorizes this operation and applicable confirmation requirements are met, request run_as_admin=true through the normal one-shot Guardian/human approval flow. This is distinct from sandbox_permissions=require_escalated; generic access, network or path errors are not sufficient evidence.';
 }
 
 function execResult(value) {
@@ -353,16 +357,16 @@ export function registerCoreTools(registry, runtime) {
     environmentRequirements: { capabilities: ['exec'] },
     supportsParallel: true,
     description: [
-      "Run shell with pipes (tty=true for PTY); returns output/session_id. Reuse workspace_handle for routing/cwd and session ownership; omitted handles auto-create a projectless context on primary Worker (or environment_id) and return its handle. Its read scope follows the Worker, while ordinary writes follow the workspace sandbox.",
+      "Run shell (pipes or tty=true for PTY); returns output/session_id. Reuse workspace_handle for routing/cwd and session ownership; omitted handles auto-create a projectless context on primary Worker (or environment_id). Its read scope follows the Worker, while ordinary writes follow the workspace sandbox.",
       "When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much faster than alternatives like `grep`. (If the `rg` command is not found, then use alternatives.)",
       "Start all resident/long-running processes in the background without visible console windows. On Windows, use a no-console process launch mode, not merely a hidden parent terminal. Keep supervision and logs.",
       "Native Codex ExecPolicy .rules decides Allow (Full Access), Prompt (approval), Forbidden (deny); unmatched commands remain sandboxed. Trusted package scripts are workspace/script-hash bound.",
-      "After a completed command fails due to sandbox restrictions, proactively consider an authorized retry with sandbox_permissions=require_escalated (justification and review_context), or a valid full_access_grant_id supplied by the owner. Guardian errors return state=review_failed, approval_required=false without dispatch: retry once if review_retryable=true; if it fails again, tell the user to continue when automatic approval responds. Never show a human card for review failures or retry a Guardian denial. If approval_required=true, call request_approval (Guardian disabled).",
-      "For repeatable build/test/dev escalation, proactively supply a practical prefix_rule with fixed executable, subcommand, script and options; omit variable suffixes and generic shells. Always allow saves across Workers; omit on ordinary commands.",
+      "After a completed command fails due to sandbox restrictions, proactively consider an authorized retry with sandbox_permissions=require_escalated (justification and review_context), or a valid full_access_grant_id supplied by the owner. Guardian errors return state=review_failed, approval_required=false without dispatch: retry once if review_retryable=true; if it fails again, tell the user to continue when automatic approval responds. Never show a human card for review failures or retry a Guardian denial. Finish unaffected work after denial. If approval_required=true, call request_approval (Guardian disabled).",
+      "For recurring build/test/dev escalation, proactively supply a practical prefix_rule with fixed executable, subcommand, script and options; exclude variable suffixes and generic shells. Allow saves across Workers.",
       "Timed Full Access: pass the owner's management-page grant ID per command; ask if needed. Grants do not change Worker baseline or renew expiry.",
       "Windows run_as_admin=true uses an unrestricted administrator Agent after one-shot Guardian approval (or human approval if Guardian is disabled). It cannot combine with escalation, grants or prefix_rule; saved rules cannot authorize admin. Preserve verified absolute targets for destructive file operations.",
-      "After a completed Windows command fails with clear administrator-token evidence (e.g., a ProtectedPrefix\\Administrators pipe), proactively consider run_as_admin=true if authorized. Distinguish generic Access is denied, sandbox, path and network errors; never automatically elevate.",
-      "Host Script/tool failure without a structured CCM result proves neither dispatch nor rejection. Distinguish process exit and network/Worker errors; do not silently start a replacement session.",
+      "After a completed Windows command fails with clear administrator-token evidence (e.g., a ProtectedPrefix\\Administrators pipe), request run_as_admin=true for authorized operations when required confirmations are met. Distinguish generic Access is denied, sandbox, path and network errors; diagnose first.",
+      "Host tool failure without a structured CCM result proves neither dispatch nor rejection; do not silently start a replacement session.",
     ].join('\n\n'),
     inputSchema: {
       cmd: z.string().min(1).describe('Shell command to execute.'),
@@ -383,9 +387,9 @@ export function registerCoreTools(registry, runtime) {
     outputSchema: UNIFIED_EXEC_OUTPUT_SCHEMA,
     handler: async (args) => {
       try {
-        return execResult(await runtime.processManager.execCommand(args));
+        return withWorkspacePermissions(runtime, execResult(await runtime.processManager.execCommand(args)), args);
       } catch (error) {
-        return toolError(error);
+        return withWorkspacePermissions(runtime, toolError(error), args);
       }
     },
   });
@@ -504,7 +508,7 @@ export function registerCoreTools(registry, runtime) {
             error: String(receiptError?.message || receiptError),
           });
         }
-        return execResult(resolved);
+        return withWorkspacePermissions(runtime, execResult(resolved));
       } catch (error) {
         return toolError(error);
       }
@@ -530,9 +534,9 @@ export function registerCoreTools(registry, runtime) {
     outputSchema: UNIFIED_EXEC_OUTPUT_SCHEMA,
     handler: async (args) => {
       try {
-        return execResult(await runtime.processManager.writeStdin(args));
+        return withWorkspacePermissions(runtime, execResult(await runtime.processManager.writeStdin(args)), args);
       } catch (error) {
-        return toolError(error);
+        return withWorkspacePermissions(runtime, toolError(error), args);
       }
     },
   });
@@ -557,12 +561,10 @@ export function registerCoreTools(registry, runtime) {
     },
     handler: async (args) => {
       try {
-        return patchResult(await runtime.fileService.applyPatch({
-          ...args,
-          workspace_scoped: true,
-        }));
+        const value = await runtime.fileService.applyPatch({ ...args, workspace_scoped: true });
+        return withWorkspacePermissions(runtime, patchResult(value), args, value);
       } catch (error) {
-        return toolError(error);
+        return withWorkspacePermissions(runtime, toolError(error), args);
       }
     },
   });
@@ -591,9 +593,10 @@ export function registerCoreTools(registry, runtime) {
     },
     handler: async (args) => {
       try {
-        return imageResult(await runtime.fileService.viewImage(args));
+        const value = await runtime.fileService.viewImage(args);
+        return withWorkspacePermissions(runtime, imageResult(value), args, value);
       } catch (error) {
-        return toolError(error);
+        return withWorkspacePermissions(runtime, toolError(error), args);
       }
     },
   });

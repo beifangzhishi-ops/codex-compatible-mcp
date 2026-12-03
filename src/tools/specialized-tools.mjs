@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { withWorkspacePermissions, withTransferPermissions } from './permission-context.mjs';
 import path from 'node:path';
 import { TRANSFER_CHUNK_BYTES } from '../runtime/filesystem/transfer-worker.mjs';
 import { mimeTypeFor } from '../runtime/filesystem/send-file.mjs';
@@ -216,10 +217,10 @@ export function registerSpecializedTools(registry, runtime) {
         } else {
           value = await runtime.transferTaskManager.cancel(transfer_id);
         }
-        return {
+        return withTransferPermissions(runtime, {
           content: [{ type: 'text', text: JSON.stringify(value) }],
           structuredContent: value,
-        };
+        });
       } catch (error) {
         return toolError(error);
       }
@@ -272,16 +273,13 @@ export function registerSpecializedTools(registry, runtime) {
           value = await runtime.fileService.sendFile(workerArgs);
         } catch (error) {
           if (/^file exceeds CCM send_file limit \(\d+ > \d+ bytes\)/.test(String(error?.message || error))) {
-            return await publishChunkedWorkerFile(runtime, workerArgs);
+            return withWorkspacePermissions(runtime, await publishChunkedWorkerFile(runtime, workerArgs), workerArgs);
           }
           throw error;
         }
-        return await fileResourceResult(
-          value,
-          value.environment_id,
-          runtime,
-          { workspace_handle: workspaceHandle.workspace_handle },
-        );
+        return withWorkspacePermissions(runtime, await fileResourceResult(
+          value, value.environment_id, runtime, { workspace_handle: workspaceHandle.workspace_handle },
+        ), workerArgs);
       } catch (error) {
         return toolError(error);
       }
@@ -338,7 +336,7 @@ export function registerSpecializedTools(registry, runtime) {
           destination: args.destination,
           overwrite: args.overwrite === true,
         });
-        return receivedFileResult(value, value.environment_id);
+        return withWorkspacePermissions(runtime, receivedFileResult(value, value.environment_id), args, value);
       } catch (error) {
         return toolError(error);
       }

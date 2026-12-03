@@ -66,6 +66,8 @@ export function guardianReviewPrompt({ action, reviewContext }) {
       workspace_handle: action.workspace_handle,
       workspace_root: action.workspace_root, environment_id: action.environment_id,
       workspace_id: action.workspace_id,
+      worker_platform: action.worker_platform,
+      baseline_permission_profile: action.baseline_permission_profile,
       run_as_admin: action.run_as_admin === true,
       execution_permissions: action.run_as_admin === true
         ? 'Unrestricted Windows administrator token; no workspace-write sandbox'

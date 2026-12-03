@@ -72,7 +72,8 @@ export class RemoteProcessManager {
     this.audit({ component: 'process', event, ...fields });
   }
 
-  #recordExecResult(result, environment, workspaceHandle, operationId = null, tty = false) {
+  #recordExecResult(result, environment, workspaceHandle, operationId = null, tty = false, executionProfile = environment.permissionProfile) {
+    result = { ...result, execution_profile: executionProfile };
     if (result?.session_id !== undefined) {
       const publicSessionId = this.#allocateSessionId();
       this.sessions.set(publicSessionId, {
@@ -82,6 +83,7 @@ export class RemoteProcessManager {
         workspace: { ...workspaceHandle },
         operationId,
         tty,
+        executionProfile,
         verificationEchoes: [],
       });
       this.#emit('session_created', {
@@ -482,6 +484,8 @@ export class RemoteProcessManager {
               workspace_handle: approval.workspace_handle,
               justification: approval.justification,
               run_as_admin: approval.run_as_admin,
+              baseline_permission_profile: environment.permissionProfile,
+              worker_platform: environment.platform,
             },
             reviewContext: args.review_context || args.justification || '',
           });
@@ -515,7 +519,7 @@ export class RemoteProcessManager {
             output: [
               'This action was rejected due to unacceptable risk.',
               'Reason: ' + assessment.rationale,
-              'The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input.',
+              'Do not bypass this rejection through workaround, indirect execution, or policy circumvention. Continue with a materially safer alternative or gather evidence about authorization and risk without executing the denied action. Complete unaffected work. Report what remains blocked, explain the risk, and request any required user approval through the normal process. Do not retry the denied action merely because it was rejected.',
             ].join('\n'),
             approval_required: false, ...denied, ...workspaceHandle,
             review_source: 'guardian', review_outcome: 'deny',
@@ -605,6 +609,7 @@ export class RemoteProcessManager {
       workspaceHandle,
       operationId,
       Boolean(args.tty),
+      forwardedArgs.sandbox_permissions === 'approved_escalated' ? 'full-access' : environment.permissionProfile,
     );
     if (trustedPackageScriptRule) {
       return {
@@ -817,6 +822,7 @@ export class RemoteProcessManager {
       workspaceHandle,
       claimed.request.operation_id,
       Boolean(action.tty),
+      action.run_as_admin ? 'admin-elevated' : 'full-access',
     );
     if (decision === 'approve_always') {
       try {
@@ -939,6 +945,7 @@ export class RemoteProcessManager {
       });
       return {
         ...result,
+        execution_profile: session.executionProfile,
         session_id: args.session_id,
         ...(session.operationId ? { operation_id: session.operationId } : {}),
         ...(session.workspace || {}),
@@ -956,6 +963,7 @@ export class RemoteProcessManager {
     });
     return {
       ...result,
+      execution_profile: session.executionProfile,
       ...(session.operationId ? { operation_id: session.operationId } : {}),
       ...(session.workspace || {}),
     };

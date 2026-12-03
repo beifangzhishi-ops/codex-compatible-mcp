@@ -57,7 +57,7 @@ export class RemoteFileService {
       forwarded,
       { timeoutMs: 30_000 },
     );
-    return { ...result, ...(execution.workspaceHandle || {}) };
+    return { ...result, ...(execution.workspaceHandle || {}), execution_profile: timedFullAccess ? 'full-access' : environment.permissionProfile };
   }
   async viewImage(args) {
     const execution = await this.#resolveExecution(args);

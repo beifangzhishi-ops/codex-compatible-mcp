@@ -242,6 +242,7 @@ test('Guardian allow dispatches frozen escalation once; deny never dispatches', 
   const result = await allow.processManager.execCommand(args);
   assert.equal(result.review_outcome, 'allow');
   assert.equal(result.state, 'consumed');
+  assert.equal(result.execution_profile, 'full-access');
   assert.equal(allow.workerHub.calls.length, 1);
   assert.equal(allow.workerHub.calls[0].params.sandbox_permissions, 'approved_escalated');
   assert.equal(allow.workerHub.calls[0].params.review_context, undefined);
@@ -256,7 +257,7 @@ test('Guardian allow dispatches frozen escalation once; deny never dispatches', 
   assert.equal(rejected.output, [
     'This action was rejected due to unacceptable risk.',
     'Reason: outside scope',
-    'The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input.',
+    'Do not bypass this rejection through workaround, indirect execution, or policy circumvention. Continue with a materially safer alternative or gather evidence about authorization and risk without executing the denied action. Complete unaffected work. Report what remains blocked, explain the risk, and request any required user approval through the normal process. Do not retry the denied action merely because it was rejected.',
   ].join('\n'));
   assert.equal(deny.workerHub.calls.length, 0);
 });
@@ -280,6 +281,8 @@ test('Guardian administrator allow uses only the elevated agent and never a save
     review_context: 'Owner authorized this administrator identity check.',
   });
   assert.equal(reviewedAction.run_as_admin, true);
+  assert.equal(reviewedAction.baseline_permission_profile, 'workspace-write');
+  assert.equal(reviewedAction.worker_platform, 'windows');
   assert.equal(result.state, 'consumed');
   assert.equal(result.review_outcome, 'allow');
   assert.equal(result.administrator_agent, true);
