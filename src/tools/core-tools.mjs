@@ -334,6 +334,7 @@ export function registerCoreTools(registry, runtime) {
   registry.register({
     name: 'list_workers',
     provider: 'ccm-core',
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     tags: ['environment', 'worker', 'capabilities'],
     supportsParallel: true,
     description: 'List connected Workers, platform, capabilities, sandbox_read_scope and sandbox_write_scope, and connection state. Compare connected_at and state=normal after restart. Project management is performed by the owner in the CCM management webpage.',

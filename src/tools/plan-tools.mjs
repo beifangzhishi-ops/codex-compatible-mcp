@@ -109,6 +109,7 @@ export function registerPlanTools(registry, runtime) {
   registry.register({
     name: 'plan_read',
     provider: 'ccm-core',
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 
     tags: ['plan', 'read', 'search', 'lines'],
     supportsParallel: true,

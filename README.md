@@ -232,7 +232,7 @@ The submit/status tools have `ui.visibility=['app']` and are not ordinary model-
 This is a **live process stdin** feature, not a general-purpose website form filler or a model-readable code mailbox. An exited session cannot receive input. MCP App calls still traverse the ChatGPT Host and may be filtered there: App-only routing avoids model-generated code arguments but cannot guarantee Host acceptance. No new public endpoint, long-term secret store, or external service is required. Refresh CCM tools in ChatGPT after deploying any new tool.
 
 ### Core project and Plan capabilities
-`list_workers` enumerates connected Workers without returning project metadata or handles. The owner manages projects via the webpage. `plan_patch` and `plan_read` manage a single durable Plan and carry its plan_id explicitly.
+`list_workers` enumerates connected Workers without returning project metadata or handles. The owner manages projects via the webpage. `plan_patch` and `plan_read` manage a single durable Plan and carry its plan_id explicitly. `list_workers` and `plan_read` advertise the MCP read-only annotation.
 
 ### Durable Plans
 
