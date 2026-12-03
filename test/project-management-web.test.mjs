@@ -35,6 +35,8 @@ test('project management page opens without login, accepts tracking parameters a
     assert.match(dashboard,/demo/);
     assert.match(dashboard,/C:\\中期答辩260923/);
     assert.match(dashboard,/id="project-search" type="search"/);
+    assert.match(dashboard,/各电脑内按最近活跃排序，刷新后更新顺序。/);
+    assert.ok(dashboard.indexOf('<strong>demo</strong>') < dashboard.indexOf('<strong>260923</strong>'));
     assert.match(dashboard,/\.project\[hidden\]\{display:none\}/);
     assert.equal(landing.headers.get('content-type'),'text/html; charset=utf-8');
     assert.match(dashboard,/<article class="project"><div class="project-info"><strong>demo<\/strong><div class="muted project-path" tabindex="0">C:\\demo<\/div><\/div><div class="actions">/);

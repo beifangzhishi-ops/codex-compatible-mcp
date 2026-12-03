@@ -78,6 +78,7 @@ export function createControllerRuntime(options = {}) {
       environmentRegistry,
       workerHub,
       stateFile: options.workspaceHandleStateFile,
+      audit,
     });
   const guardianReviewer = options.guardianReviewer || new GuardianReviewer({ audit });
   const processManager = options.processManager || new RemoteProcessManager({

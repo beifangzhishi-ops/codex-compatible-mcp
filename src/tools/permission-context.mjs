@@ -5,7 +5,7 @@ import { isReviewerTool } from '../controller/guardian-tool-context.mjs';
 export function workspacePermissionContext(runtime, value = {}, args = {}) {
   try {
     const handle = value.workspace_handle || args.workspace_handle;
-    const context = handle && runtime.workspaceHandleManager?.resolve?.(handle);
+    const context = handle && runtime.workspaceHandleManager?.resolve?.(handle, { trackActivity: false });
     const id = context?.environment_id || value.environment_id;
     if (!id || (context && value.environment_id && value.environment_id !== id)) return null;
     const environment = runtime.environmentRegistry.resolve(id);

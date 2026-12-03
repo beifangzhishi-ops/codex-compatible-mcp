@@ -113,7 +113,7 @@ function dashboard(data, session, grants, rules) {
   }
   body += fullAccessSection(grants, session.csrf);
   body += globalRulesSection(rules, session.csrf);
-  body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small id="project-search-status" class="project-search-status" role="status"></small></div>';
+  body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small class="muted">各电脑内按最近活跃排序，刷新后更新顺序。</small><small id="project-search-status" class="project-search-status" role="status"></small></div>';
   for (const env of data.environments) {
     body += '<section><h2>'+escape(env.name || env.id)+'</h2><p class="muted">'+escape(env.id)+' · '+escape(env.state)+'</p>';
     if(env.state !== 'normal') { body += '<p>'+escape(env.abnormal_reason || env.project_discovery_error || '机器不可用')+'</p></section>'; continue; }

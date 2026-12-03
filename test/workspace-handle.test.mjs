@@ -1,4 +1,4 @@
-import { manageProject } from '../src/controller/project-management.mjs';
+import { listManagedProjects, manageProject } from '../src/controller/project-management.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -236,6 +236,68 @@ test('WorkspaceHandleManager persists handles across controller instances', asyn
     });
     assert.deepEqual(second.resolve(created.workspace_handle), created);
     second.close();
+  } finally {
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('project activity is shared by handles, isolated per Worker and persisted for management ordering', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ccm-project-activity-'));
+  const stateFile = path.join(tempRoot, 'workspace-handles.json');
+  let time = 0;
+  const now = () => new Date(Date.UTC(2026, 11, 3, 0, 0, time++));
+  const projects = ['alpha', 'beta', 'gamma', 'delta'].map(project_id => ({
+    project_id, root: path.join(tempRoot, project_id),
+  }));
+  const environmentRegistry = {
+    defaultEnvironmentId: '6v',
+    listPublic: () => [{ id: '6v' }, { id: 'noha' }],
+    resolve: id => ({ id: id || '6v' }),
+  };
+  const workspace = name => ({
+    kind: 'registered', workspace_id: name,
+    root: projects.find(p => p.project_id === name).root,
+  });
+  const workerHub = { call: async (_, method, args) => {
+    if (method === 'list_projects') return { projects };
+    if (method === 'get_workspace') return workspace(args.workspace_id);
+    if (method === 'create_projectless_workspace') return { kind: 'projectless', workspace_id: 'scratch', root: tempRoot };
+    throw Error('Unexpected RPC: ' + method);
+  }};
+  const options = { environmentRegistry, workerHub, stateFile, now };
+  try {
+    let manager = new WorkspaceHandleManager(options);
+    const runtime = { environmentRegistry, workerHub, workspaceHandleManager: manager };
+    const order = async () => (await listManagedProjects(runtime)).environments.map(env => env.projects.map(p => p.project_id));
+    assert.deepEqual(await order(), [['alpha','beta','delta','gamma'],['alpha','beta','delta','gamma']]);
+    const alpha = manager.createRegistered('6v', workspace('alpha'));
+    const alphaSecond = manager.createRegistered('6v', workspace('alpha'));
+    const beta = manager.createRegistered('6v', workspace('beta'));
+    manager.createRegistered('noha', workspace('gamma'));
+    assert.deepEqual(await order(), [['beta','alpha','delta','gamma'],['gamma','alpha','beta','delta']]);
+    manager.resolve(alphaSecond.workspace_handle);
+    const alphaTime = manager.lastActiveAt('6v', 'alpha', workspace('alpha').root);
+    manager.resolve(beta.workspace_handle, { trackActivity: false });
+    await manager.createProjectless('6v');
+    assert.deepEqual(await order(), [['alpha','beta','delta','gamma'],['gamma','alpha','beta','delta']]);
+    assert.equal(manager.lastActiveAt('6v', 'alpha', workspace('alpha').root), alphaTime);
+    assert.equal(manager.lastActiveAt('noha', 'alpha', workspace('alpha').root), null);
+    assert.equal(manager.lastActiveAt('6v', 'alpha', tempRoot), null);
+    assert.equal(manager.lastActiveAt('6v', 'scratch', tempRoot), null);
+    const copied = await manageProject(runtime, 'handle', { environment_id: '6v', workspace_id: 'beta' });
+    assert.equal(copied.workspace_handle, beta.workspace_handle);
+    assert.deepEqual(await order(), [['beta','alpha','delta','gamma'],['gamma','alpha','beta','delta']]);
+    // Simulate a Controller restart without depending on close() to save activity.
+    manager = new WorkspaceHandleManager(options);
+    runtime.workspaceHandleManager = manager;
+    assert.deepEqual(await order(), [['beta','alpha','delta','gamma'],['gamma','alpha','beta','delta']]);
+    await manager.resolveOrCreate(alpha.workspace_handle);
+    assert.deepEqual(await order(), [['alpha','beta','delta','gamma'],['gamma','alpha','beta','delta']]);
+    assert.equal(manager.revokeRegistered('6v', 'alpha'), 2);
+    assert.equal(manager.lastActiveAt('6v', 'alpha', workspace('alpha').root), null);
+    assert.throws(() => manager.resolve(alphaSecond.workspace_handle), /Unknown or expired/);
+    runtime.workspaceHandleManager = new WorkspaceHandleManager(options);
+    assert.deepEqual(await order(), [['beta','alpha','delta','gamma'],['gamma','alpha','beta','delta']]);
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

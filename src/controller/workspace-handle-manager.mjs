@@ -14,7 +14,7 @@ function publicHandle(record) {
 }
 
 export class WorkspaceHandleManager {
-  constructor({ environmentRegistry, workerHub, stateFile = null } = {}) {
+  constructor({ environmentRegistry, workerHub, stateFile = null, now = () => new Date(), audit = null } = {}) {
     if (!environmentRegistry || !workerHub) {
       throw new Error(
         'WorkspaceHandleManager requires environmentRegistry and workerHub.',
@@ -25,6 +25,56 @@ export class WorkspaceHandleManager {
     this.stateFile = stateFile || null;
     this.handles = new Map();
     this.#load();
+    this.now = now;
+    this.audit = audit;
+    this.activityFile = this.stateFile && this.stateFile + '.activity.json';
+    this.activity = new Map();
+    try {
+      if (this.activityFile && fs.existsSync(this.activityFile)) {
+        const saved = new Map(JSON.parse(fs.readFileSync(this.activityFile, 'utf8')));
+        for (const record of this.handles.values()) {
+          if (record.kind !== 'registered') continue;
+          const key = this.#activityKey(record.environmentId, record.workspaceId, record.root);
+          const timestamp = saved.get(key);
+          if (typeof timestamp === 'string' && Number.isFinite(Date.parse(timestamp))) {
+            this.activity.set(key, new Date(timestamp).toISOString());
+          }
+        }
+      }
+    } catch (error) {
+      this.audit?.({ component: 'project-activity', event: 'load_failed', error: String(error) });
+    }
+  }
+
+  #activityKey(environmentId, workspaceId, root) {
+    return JSON.stringify([environmentId, workspaceId, root]);
+  }
+
+  #persistActivity() {
+    if (!this.activityFile) return;
+    const temporary = this.activityFile + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      fs.mkdirSync(path.dirname(this.activityFile), { recursive: true });
+      fs.writeFileSync(temporary, JSON.stringify([...this.activity]) + '\n', { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      fs.renameSync(temporary, this.activityFile);
+    } catch (error) {
+      this.audit?.({ component: 'project-activity', event: 'save_failed', error: String(error) });
+    } finally {
+      try { fs.rmSync(temporary, { force: true }); } catch {}
+    }
+  }
+
+  #touch(record) {
+    if (record.kind !== 'registered') return;
+    const key = this.#activityKey(record.environmentId, record.workspaceId, record.root);
+    const timestamp = this.now().toISOString();
+    if (this.activity.get(key) === timestamp) return;
+    this.activity.set(key, timestamp);
+    this.#persistActivity();
+  }
+
+  lastActiveAt(environmentId, workspaceId, root) {
+    return this.activity.get(this.#activityKey(environmentId, workspaceId, root)) || null;
   }
 
   #load() {
@@ -77,6 +127,7 @@ export class WorkspaceHandleManager {
     };
     this.handles.set(record.id, record);
     this.#persist();
+    this.#touch(record);
     return publicHandle(record);
   }
 
@@ -99,7 +150,10 @@ export class WorkspaceHandleManager {
   findRegistered(environmentId, workspace) {
     for (const record of this.handles.values()) {
       if (record.kind === 'registered' && record.environmentId === environmentId &&
-          record.workspaceId === workspace.workspace_id && record.root === workspace.root) return publicHandle(record);
+          record.workspaceId === workspace.workspace_id && record.root === workspace.root) {
+        this.#touch(record);
+        return publicHandle(record);
+      }
     }
     return null;
   }
@@ -124,15 +178,25 @@ export class WorkspaceHandleManager {
       for (const [id, record] of removed) this.handles.set(id, record);
       throw error;
     }
+    let changed = false;
+    for (const key of this.activity.keys()) {
+      const [worker, project] = JSON.parse(key);
+      if (worker === environmentId && project === workspaceId) {
+        this.activity.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) this.#persistActivity();
     return removed.length;
   }
 
-  resolve(handleId) {
+  resolve(handleId, { trackActivity = true } = {}) {
     const id = String(handleId || '');
     const record = this.handles.get(id);
     if (!record) {
       throw new Error('Unknown or expired workspace_handle: ' + id);
     }
+    if (trackActivity) this.#touch(record);
     return publicHandle(record);
   }
 

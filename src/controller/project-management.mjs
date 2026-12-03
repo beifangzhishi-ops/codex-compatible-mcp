@@ -156,7 +156,12 @@ export async function listManagedProjects(runtime, args = {}) {
         ...environment,
         state: 'normal',
         ...(currentStatus.connected_at ? { connected_at: currentStatus.connected_at } : {}),
-        projects: result.projects || [],
+        projects: (result.projects || []).map(project => ({
+          ...project,
+          last_active_at: runtime.workspaceHandleManager?.lastActiveAt?.(environment.id, project.project_id, project.root) || null,
+        })).sort((left, right) =>
+          (right.last_active_at || '').localeCompare(left.last_active_at || '') ||
+          left.project_id.localeCompare(right.project_id)),
         ...(includeAll
           ? { projectless_workspaces: result.projectless_workspaces || [] }
           : {}),
