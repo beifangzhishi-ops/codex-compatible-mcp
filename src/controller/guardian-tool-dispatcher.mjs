@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
 import { runReviewerTool } from './guardian-tool-context.mjs';
+import { currentThreadId } from './thread-store.mjs';
 
 // Use the production model-visible ToolRegistry and its existing handlers.
 // An internal reviewer invocation cannot mint an App approval or alter policy.
@@ -66,7 +67,9 @@ export class GuardianToolDispatcher {
     // Reuse the reviewed action's context when the model omits a handle.
     // Explicit handles still go through the ordinary tool permission checks.
     const schemaShape = tool.inputSchema?.shape || tool.inputSchema || {};
-    if (Object.hasOwn(schemaShape, 'workspace_handle') && !params.workspace_handle) {
+    if (Object.hasOwn(schemaShape, 'thread_id') && !params.thread_id && currentThreadId()) params.thread_id = currentThreadId();
+    const inheritedWorkspace = Object.hasOwn(schemaShape, 'workspace_handle') && !params.workspace_handle;
+    if (inheritedWorkspace) {
       params.workspace_handle = workspaceHandle;
     }
     const validated = this.registry.validateArguments(tool, params);
@@ -74,7 +77,7 @@ export class GuardianToolDispatcher {
       component: 'guardian', event: 'review_tool_call', approval_id: approvalId,
       tool_name: name,
     });
-    const result = await runReviewerTool(() => tool.handler(validated));
+    const result = await runReviewerTool(() => tool.handler(validated, inheritedWorkspace ? { inheritedWorkspace: workspaceHandle } : undefined));
     if (signal?.aborted) throw signal.reason || new Error('Guardian tool call cancelled');
     const envelope = {
       isError: Boolean(result?.isError),

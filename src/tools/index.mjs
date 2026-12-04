@@ -5,10 +5,10 @@ import { registerRestartTools } from './restart-tools.mjs';
 import { ToolRegistry } from './tool-registry.mjs';
 
 export function createToolRegistry(runtime) {
-  const registry = registerCoreTools(new ToolRegistry(), runtime);
+  const registry = registerCoreTools(new ToolRegistry(runtime), runtime);
   registry.register({
     name: 'get_global_rules',
-    description: '读取当前 CCM 全局规则，无需工作区或参数。',
+    description: '读取当前 CCM 全局规则，无需工作区。',
     inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     handler: async () => ({

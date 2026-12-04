@@ -464,6 +464,7 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           kind: structured?.kind,
           operation: structured?.operation,
           run_as_admin: structured?.run_as_admin === true || approval?.run_as_admin === true,
+          thread_id: structured?.thread_id || approval?.thread_id,
           workspace_handle: structured?.workspace_handle,
           environment_id: structured?.environment_id,
           workspace_id: structured?.workspace_id,
@@ -496,7 +497,7 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           await request("ui/update-model-context", {
             content: [{
               type: "text",
-              text: contextText
+              text: contextText + (summary.thread_id ? '\nThread ID: ' + summary.thread_id : '')
             }],
             structuredContent: summary
           }, 10000);

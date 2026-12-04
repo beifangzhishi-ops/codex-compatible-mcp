@@ -10,6 +10,7 @@ import {
   parsePackageScriptCommand,
 } from '../controller/package-script-policy.mjs';
 import { isReviewerTool } from '../controller/guardian-tool-context.mjs';
+import { currentThreadId } from '../controller/thread-store.mjs';
 
 const DEFAULT_EXEC_YIELD_TIME_MS = 2_000;
 const MAX_INITIAL_EXEC_YIELD_TIME_MS = 5_000;
@@ -80,6 +81,7 @@ export class RemoteProcessManager {
         environmentId: environment.id,
         remoteSessionId: result.session_id,
         workspaceHandle: workspaceHandle.workspace_handle,
+        threadId: currentThreadId(),
         workspace: { ...workspaceHandle },
         operationId,
         tty,
@@ -315,6 +317,7 @@ export class RemoteProcessManager {
     if (!session) return null;
     return {
       session_id: sessionId,
+      thread_id: session.threadId,
       operation_id: session.operationId || null,
       environment_id: session.environmentId,
       workspace_handle: session.workspaceHandle,

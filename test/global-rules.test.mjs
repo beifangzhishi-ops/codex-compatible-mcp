@@ -9,7 +9,7 @@ import { GlobalRules } from '../src/controller/global-rules.mjs';
 import { createHttpController } from '../src/controller/mcp-http-server.mjs';
 import { createToolRegistry } from '../src/tools/index.mjs';
 
-const ENTRY = 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。';
+const ENTRY = 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。';
 const PREFIX = '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n';
 
 test('global rules persist, reject stale or invalid saves and preserve empty rules', async () => {
@@ -57,7 +57,7 @@ test('fixed MCP introduction and live rule reads in existing and new sessions', 
     const tools = await first.listTools();
     const ruleTool = tools.tools.find(t => t.name === 'get_global_rules');
     assert.equal(ruleTool.annotations.readOnlyHint, true);
-    assert.equal(ruleTool.description, '读取当前 CCM 全局规则，无需工作区或参数。');
+    assert.equal(ruleTool.description, '读取当前 CCM 全局规则，无需工作区。');
     const read = async (client) => {
       const result = await client.callTool({ name: 'get_global_rules', arguments: {} });
       assert.notEqual(result.isError, true);

@@ -255,7 +255,7 @@ export function registerCoreTools(registry, runtime) {
     },
     tags: ['verification', 'input', 'ui', 'session'],
     description: [
-      "Show a verification card only for a live tty=true process waiting for a code; pass its workspace_handle and session_id. Never ask for the code in chat or put it in exec_command/write_stdin.",
+      "Show a verification card only for a live tty=true process waiting for a code; pass its thread_id and session_id. Never ask for the code in chat or put it in exec_command/write_stdin.",
       "The App submits the code directly. Wait for its automatic code-free follow-up; on that follow-up, assume the code has been submitted and continue the task. Do NOT inspect or request the code, check card/status, or poll specifically to verify entry. Show another card only after an explicit invalid-code result from ordinary task execution.",
     ].join('\n\n'),
     inputSchema: {
@@ -358,7 +358,7 @@ export function registerCoreTools(registry, runtime) {
     environmentRequirements: { capabilities: ['exec'] },
     supportsParallel: true,
     description: [
-      "Run shell (pipes or tty=true for PTY); returns output/session_id. Reuse workspace_handle for routing/cwd and session ownership; omitted handles auto-create a projectless context on primary Worker (or environment_id). Its read scope follows the Worker, while ordinary writes follow the workspace sandbox.",
+      "Run shell (pipes or tty=true for PTY); returns output/session_id. Reuse thread_id for routing and session ownership. A supplied workspace_handle selects a registered workspace for this call; otherwise use the thread default, creating a projectless context when needed. Its read scope follows the Worker, while ordinary writes follow the workspace sandbox.",
       "When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much faster than alternatives like `grep`. (If the `rg` command is not found, then use alternatives.)",
       "Start all resident/long-running processes in the background without visible console windows. On Windows, use a no-console process launch mode, not merely a hidden parent terminal. Keep supervision and logs.",
       "Native Codex ExecPolicy .rules decides Allow (Full Access), Prompt (approval), Forbidden (deny); unmatched commands remain sandboxed. Trusted package scripts are workspace/script-hash bound.",
@@ -371,7 +371,7 @@ export function registerCoreTools(registry, runtime) {
     ].join('\n\n'),
     inputSchema: {
       cmd: z.string().min(1).describe('Shell command to execute.'),
-      workspace_handle: z.string().uuid().optional().describe('Existing workspace execution handle (UUID). If user/project instructions supply one for the intended workspace, reuse it directly. If omitted, CCM creates a projectless workspace, not a registered-project entry.'),
+      workspace_handle: z.string().uuid().optional().describe('Registered workspace handle (UUID). Use the supplied handle for the intended workspace; omit to use the thread default. An explicit handle does not change an established default.'),
       environment_id: z.string().optional().describe('Worker for automatic projectless creation without a handle; defaults to primary. Do not combine with workspace_handle.'),
       workdir: z.string().optional().describe('Relative subdirectory inside the selected context root. Defaults to the context root.'),
       tty: z.boolean().optional().describe('True allocates a PTY with interactive stdin; false or omitted uses output pipes and closed stdin.'),
@@ -523,7 +523,7 @@ export function registerCoreTools(registry, runtime) {
     tags: ['process', 'terminal', 'session', 'stdin'],
     description: [
       'Polls an existing unified exec session or writes characters to a tty=true session. Non-PTY sessions have closed stdin; Ctrl+C interrupts them.',
-      'workspace_handle is required and must match the context that created session_id. Copy both values from the exec_command result; CCM rejects cross-workspace session continuation before contacting the Worker. Empty chars polls are read-only; a Host tool failure is not proof the process stopped or a poll succeeded.',
+      'Pass thread_id and session_id from the exec_command result. The session retains its original execution workspace, even if other calls in the thread use different workspaces. Empty chars polls are read-only; a Host tool failure is not proof the process stopped or a poll succeeded.',
     ].join(' '),
     inputSchema: {
       session_id: z.number().int().describe('Identifier of the running unified exec session.'),
@@ -549,13 +549,13 @@ export function registerCoreTools(registry, runtime) {
     tags: ['edit', 'patch', 'filesystem'],
     environmentRequirements: { capabilities: ['applyPatch'] },
     description: [
-      'Apply a Codex-style Begin/End Patch. Reuse an existing workspace_handle; if omitted, CCM creates a projectless handle on the primary Worker (or environment_id).',
+      'Apply a Codex-style Begin/End Patch. Use thread_id and its default workspace, or explicitly select a registered workspace_handle.',
       'For timed Full Access, pass the full_access_grant_id supplied by the owner from the CCM management webpage. If needed, ask the owner for the ID. Otherwise the original Worker write boundary remains in force.',
-      'Automatic projectless creation never enters a registered project. For registered-project edits, supply its handle; ask the owner for the handle if missing.',
+      'For registered-project edits, use its workspace handle or the thread already bound to it.',
     ].join('\n\n'),
     inputSchema: {
       patch: z.string().min(1).describe('Codex-style patch text beginning with *** Begin Patch.'),
-      workspace_handle: z.string().uuid().optional().describe('Existing workspace handle; omit to create a projectless handle.'),
+      workspace_handle: z.string().uuid().optional().describe('Registered workspace handle; omit to use the thread default.'),
       environment_id: z.string().optional().describe('Worker for automatic projectless creation without a handle. Do not combine with workspace_handle.'),
       workdir: z.string().optional().describe('Relative subdirectory inside the selected context root.'),
       full_access_grant_id: z.string().uuid().optional().describe('Active CCM global web Full Access grant for patch permission.'),
@@ -584,12 +584,12 @@ export function registerCoreTools(registry, runtime) {
     supportsParallel: true,
     description: [
       'Read a local image and return bounded MCP image content. When the output byte budget is exceeded, the Worker first tries full-resolution low-loss WebP (quality 95/90/85), then progressively reduces dimensions if necessary to fit the budget. The source file is never modified. Source files are limited to 64 MiB.',
-      'Reuse an existing workspace_handle; if omitted, CCM creates a projectless handle on the primary Worker (or environment_id). Use a supplied registered-project handle for project access.',
+      'Reuse thread_id and its default workspace, or explicitly select a registered workspace_handle.',
       'For multiple images, the Host may call this tool repeatedly.',
     ].join(' '),
     inputSchema: {
       path: z.string().min(1).describe('Absolute or context-relative local image path, within the Worker read scope.'),
-      workspace_handle: z.string().uuid().optional().describe('Existing workspace handle; omit to create a projectless handle.'),
+      workspace_handle: z.string().uuid().optional().describe('Registered workspace handle; omit to use the thread default.'),
       environment_id: z.string().optional().describe('Worker for automatic projectless creation without a handle. Do not combine with workspace_handle.'),
     },
     handler: async (args) => {

@@ -108,9 +108,9 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
 
   try {
     await client.connect(transport);
-    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。');
+    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。');
     const rules = await client.callTool({ name: 'get_global_rules', arguments: {} });
-    assert.equal(rules.content[0].text, '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text);
+    assert.equal(rules.content[0].text, 'Thread ID: ' + rules.structuredContent.thread_id + '\n' + '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text);
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, registry.list().map((tool) => tool.name).sort());
@@ -130,7 +130,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     assert.match(toolDescription('transfer'), /action=start \(default\)/);
     for (const name of ['transfer_path','transfer_status','transfer_cancel']) assert.ok(!names.includes(name));
     for(const name of ['list_projects','select_workspace','register_workspace','unregister_workspace']) assert.ok(!names.includes(name));
-    assert.match(toolDescription('exec_command'), /omitted handles auto-create a projectless context/);
+    assert.match(toolDescription('exec_command'), /Reuse thread_id for routing and session ownership/);
     assert.match(toolDescription('write_stdin'), /Empty chars polls are read-only/);
     assert.match(toolDescription('request_verification_input'), /automatic code-free follow-up/);
     assert.match(toolDescription('request_verification_input'), /Do NOT inspect or request the code/);
@@ -192,15 +192,23 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     });
     assert.equal(projectless.isError, undefined);
     const projectlessResult = projectless.structuredContent;
-    const workspaceHandle = projectlessResult.workspace_handle;
+    const threadId = projectlessResult.thread_id;
+    assert.equal(projectlessResult.workspace_handle, undefined);
     const workspaceRoot = projectlessResult.workspace_root;
     assert.equal(projectlessResult.workspace_kind, 'projectless');
     assert.match(projectlessResult.output, /AUTO_CONTEXT_OK/);
+    const history = await client.callTool({ name: 'conversation', arguments: {
+      ccm_thread_id: threadId, action: 'thread/items/list', limit: 2,
+    } });
+    assert.equal(history.isError, undefined, JSON.stringify(history));
+    assert.equal(history.structuredContent.ccm_thread_id, threadId);
+    assert.equal(history.structuredContent.events[0].arguments.cmd, 'Write-Output AUTO_CONTEXT_OK');
+    assert.match(history.structuredContent.events[1].result.structuredContent.output, /AUTO_CONTEXT_OK/);
 
     await fs.writeFile(path.join(workspaceRoot, 'transfer-source.txt'), 'MCP transfer');
     const transfer = await client.callTool({
       name: 'transfer',
-      arguments: { source_handle: workspaceHandle, source_path: 'transfer-source.txt', target_handle: workspaceHandle, target_path: 'transfer-target.txt' },
+      arguments: { thread_id: threadId, source_path: 'transfer-source.txt', target_path: 'transfer-target.txt' },
     });
     assert.equal(transfer.isError, undefined, JSON.stringify(transfer));
     const transferId = transfer.structuredContent.transfer_id;
@@ -229,7 +237,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     const result = await client.callTool({
       name: 'exec_command',
       arguments: {
-        workspace_handle: workspaceHandle,
+        thread_id: threadId,
         cmd: 'Write-Output MCP_OK',
       },
     });
@@ -241,7 +249,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     const escalationPending = await client.callTool({
       name: 'exec_command',
       arguments: {
-        workspace_handle: workspaceHandle,
+        thread_id: threadId,
         cmd: 'Write-Output MCP_ESCALATED_OK',
         sandbox_permissions: 'require_escalated',
         justification: 'Allow this MCP test command once?',
@@ -275,14 +283,14 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
 
     const peerCore = await client.callTool({
       name: 'exec_command',
-      arguments: { workspace_handle: workspaceHandle, cmd: 'Write-Output PEER_CORE_OK' },
+      arguments: { thread_id: threadId, cmd: 'Write-Output PEER_CORE_OK' },
     });
     assert.equal(peerCore.isError, undefined);
     assert.match(peerCore.structuredContent.output, /PEER_CORE_OK/);
     const patchResult = await client.callTool({
       name: 'apply_patch',
       arguments: {
-        workspace_handle: workspaceHandle,
+        thread_id: threadId,
         patch: [
           '*** Begin Patch',
           '*** Add File: mcp.txt',
@@ -304,7 +312,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     );
     await fs.writeFile(path.join(workspaceRoot, 'tiny.png'), png);
     const imageResult = await client.callTool({
-      name: 'view_image', arguments: { workspace_handle: workspaceHandle, path: 'tiny.png' },
+      name: 'view_image', arguments: { thread_id: threadId, path: 'tiny.png' },
     });
     assert.equal(imageResult.isError, undefined);
     const image = imageResult.content.find((item) => item.type === 'image');
@@ -318,7 +326,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     );
     try {
       await google.connect(googleTransport);
-      const googleImage = await google.callTool({ name: 'view_image', arguments: { workspace_handle: workspaceHandle, path: 'tiny.png' } });
+      const googleImage = await google.callTool({ name: 'view_image', arguments: { thread_id: threadId, path: 'tiny.png' } });
       assert.equal(googleImage.isError, undefined);
       assert.equal(googleImage.content.length, 1);
       assert.equal(googleImage.content[0].type, 'resource');
@@ -326,7 +334,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
       assert.equal(googleImage.content[0].resource.mimeType, image.mimeType);
       assert.equal(googleImage.content[0].resource.blob, image.data);
       assert.deepEqual(googleImage._meta, imageResult._meta);
-      const nativeAgain = await client.callTool({ name: 'view_image', arguments: { workspace_handle: workspaceHandle, path: 'tiny.png' } });
+      const nativeAgain = await client.callTool({ name: 'view_image', arguments: { thread_id: threadId, path: 'tiny.png' } });
       assert.deepEqual(nativeAgain, imageResult);
     } finally {
       await google.close();
@@ -335,7 +343,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     await fs.writeFile(path.join(workspaceRoot, 'preview.docx'), docBytes);
     const publishResult = await client.callTool({
       name: 'publish',
-      arguments: { workspace_handle: workspaceHandle, path: 'preview.docx' },
+      arguments: { thread_id: threadId, path: 'preview.docx' },
     });
     assert.equal(publishResult.isError, undefined);
     assert.ok(!publishResult.content.some((item) => item.type === 'resource_link'));

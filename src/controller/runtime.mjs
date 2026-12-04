@@ -22,6 +22,7 @@ import { VerificationInputManager } from './verification-input-manager.mjs';
 import { WebFullAccess } from './web-full-access.mjs';
 import { GuardianReviewer } from './guardian-reviewer.mjs';
 import { GlobalRules } from './global-rules.mjs';
+import { ThreadStore } from './thread-store.mjs';
 
 const installRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -73,11 +74,15 @@ export function createControllerRuntime(options = {}) {
         defaultControllerStateFile('trusted-package-scripts.json'),
       audit,
     });
+  const threadStore = options.workspaceHandleManager?.threadStore || options.threadStore || new ThreadStore({
+    stateDir: options.threadStateDir || (options.workspaceHandleStateFile && path.join(path.dirname(options.workspaceHandleStateFile), 'threads')),
+  });
   const workspaceHandleManager = options.workspaceHandleManager ||
     new WorkspaceHandleManager({
       environmentRegistry,
       workerHub,
       stateFile: options.workspaceHandleStateFile,
+      threadStore,
       audit,
     });
   const guardianReviewer = options.guardianReviewer || new GuardianReviewer({ audit });
@@ -128,6 +133,7 @@ export function createControllerRuntime(options = {}) {
   });
 
   return {
+    threadStore,
     globalRules,
     environmentRegistry,
     workerHub,

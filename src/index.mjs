@@ -31,6 +31,7 @@ function requestControllerRestart() {
 }
 const runtime = createControllerRuntime({
   globalRulesStateFile: defaultControllerStateFile('global-rules.txt'),
+  threadStateDir: defaultControllerStateFile('threads'),
   defaultEnvironmentId: localEnvironmentId,
   requestControllerRestart,
   armWorkerRestart: (environmentId) => {

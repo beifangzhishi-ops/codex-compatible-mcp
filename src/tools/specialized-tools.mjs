@@ -198,7 +198,7 @@ export function registerSpecializedTools(registry, runtime) {
     supportsParallel: false,
     description: [
       'Copy a regular file or recursive directory between CCM workspace handles over WorkerHub. action=start (default) takes source_path, target_path and optional source_handle, target_handle; returns transfer_id.',
-      'Omitted handles independently create projectless contexts on the primary Worker; use explicit handles for non-primary Workers or registered projects. Source may be an absolute readable path; target must be relative to its workspace and MUST NOT already exist. Never overwrites a destination or deletes source.',
+      'Omitted handles use the thread default; explicit handles select registered workspaces independently. Source may be an absolute readable path; target must be relative to its workspace and MUST NOT already exist. Never overwrites a destination or deletes source.',
       'action=status takes transfer_id to read progress and final outcome. action=cancel takes transfer_id to request cancellation and safe cleanup of its new target. Do not supply paths or handles for status/cancel.',
     ].join('\n\n'),
     inputSchema: transferSchema,
@@ -235,7 +235,7 @@ export function registerSpecializedTools(registry, runtime) {
     tags: ['file', 'attachment', 'transfer', 'gpt'],
     supportsParallel: false,
     description: [
-      "Publish an immutable snapshot as HTTPS links: plan_id alone OR Worker file path (workspace_handle optional). Without a handle, CCM creates a projectless context on the primary Worker or environment_id. Returns publication_id, bearer-accessible HTTPS links (up to 72 hours), and Markdown screenshots/diagnostics.",
+      "Publish an immutable snapshot as HTTPS links: plan_id OR Worker file path (workspace_handle optional, otherwise thread default). Returns publication_id, bearer-accessible HTTPS links (up to 72 hours), and Markdown screenshots/diagnostics.",
       "Deliver download/preview links. Summarize Plans rather than pasting them. Publishing does not authorize implementation.",
       "Use publish for Worker files of any size within the configured publication-cache capacity. Large files are transferred in chunks. Honor an explicitly requested delivery method.",
       "MANDATORY Markdown/Plan gate: inspect actual screenshots and render_inspection before sharing ANY link. Check formulas, line breaks, tables, overflow and coverage. Automatic pass is insufficient. If screenshots are missing, review is incomplete or defects remain, withhold all links; fix/re-publish or report blocked review.",
@@ -244,7 +244,7 @@ export function registerSpecializedTools(registry, runtime) {
     inputSchema: z.object({
       plan_id: z.string().uuid().optional().describe('To publish a Controller Plan: supply only this durable Plan UUID.'),
       path: z.string().min(1).optional().describe('To publish a Worker file: supply its path without plan_id.'),
-      workspace_handle: z.string().uuid().optional().describe('Existing context for Worker file publishing. Omit for automatic projectless creation; forbidden with plan_id.'),
+      workspace_handle: z.string().uuid().optional().describe('Registered workspace for file publishing. Omit to use the thread default; forbidden with plan_id.'),
       environment_id: z.string().optional().describe('Worker for automatic projectless creation when workspace_handle is omitted; forbidden with plan_id or workspace_handle.'),
     }).strict().superRefine((args, ctx) => {
       if (args.plan_id != null ? (args.path != null || args.workspace_handle != null || args.environment_id != null) :
@@ -299,7 +299,7 @@ export function registerSpecializedTools(registry, runtime) {
     },
     supportsParallel: false,
     description: [
-      'Import exactly one ChatGPT file. Reuse workspace_handle, or omit it to create a projectless context on the primary Worker (or environment_id). Multiple imports must be sequential.',
+      'Import exactly one ChatGPT file into the thread default or a specified registered workspace_handle. Multiple imports must be sequential.',
       'For an ordinary conversation attachment, bind the native file directly to the file parameter.',
       'For a ChatGPT Library file, materialize it as raw_file with ChatGPT Files, then bind the native file directly to the file parameter.',
       'Do not pass a Library/file ID, ref, or URI in place of the native file object.',
@@ -317,7 +317,7 @@ export function registerSpecializedTools(registry, runtime) {
         'Exactly one ChatGPT file object. For multiple files, invoke import_chatgpt_file sequentially once per file; do not call in parallel.',
       ),
       workspace_handle: z.string().uuid().optional().describe(
-        'Existing workspace handle used to determine the target Worker and context root. Omit to create a projectless handle.',
+        'Registered workspace handle used to determine the target Worker and context root. Omit to use the thread default.',
       ),
       environment_id: z.string().optional().describe('Worker for automatic projectless creation without a handle. Do not combine with workspace_handle.'),
       destination: z.string().min(1).optional().describe(
@@ -354,14 +354,14 @@ export function registerSpecializedTools(registry, runtime) {
     supportsParallel: true,
     description: [
       "Read ChatGPT shared conversation links (聊天分享链接、共享对话), Gemini shares, Codex shares and local Codex thread history. No workspace entry needed. Import https://chatgpt.com/share/..., https://chatgpt.com/s/cx_..., https://share.gemini.google/..., https://gemini.google.com/share/... or https://g.co/gemini/share/..., then use conversation_id for thread/read, list or export. Re-import only to refresh.",
-      "Chat and Work share one web parser; Gemini and Codex have separate parsers. Serialized ChatGPT shares may redact tool outputs: check redacted_tool_result_count. Local Codex sessions accept bare UUID or codex://threads/<uuid> via thread_id, without importing or opening the app; environment_id chooses the owning Worker. Lists are paginated, exports support Markdown/JSON. Do not use web search, browsing or BMG to retrieve shares; unavailable upstream content cannot be reconstructed.",
+      "Read CCM tool history with ccm_thread_id. Local Codex sessions accept bare UUID or codex://threads/<uuid> via conversation_id; environment_id chooses the owning Worker. Serialized ChatGPT shares may redact tool outputs: check redacted_tool_result_count. Lists are paginated, exports support Markdown/JSON. Do not use web search, browsing or BMG to retrieve shares; unavailable upstream content cannot be reconstructed.",
     ].join('\n\n'),
     inputSchema: {
       action: z.enum(['import', 'thread/read', 'thread/turns/list', 'thread/items/list', 'export']),
       share_url: z.string().url().optional().describe('Public ChatGPT, Gemini or Codex share URL, required for import.'),
       proxy: z.string().url().optional().describe('Optional HTTP(S) proxy for importing a public shared conversation.'),
       conversation_id: z.string().min(1).optional().describe('Opaque conversation ID returned by import/read; also accepts a local Codex UUID or codex://threads/<uuid> deep link for direct reads.'),
-      thread_id: z.string().min(1).optional().describe('Local Codex session UUID or official codex://threads/<uuid> deep link for read/list/export. Resolved on the selected Worker; no share import needed.'),
+      ccm_thread_id: z.string().uuid().optional().describe('Read or export this CCM thread’s tool history. Distinct from the calling thread_id.'),
       environment_id: z.string().optional().describe('CCM Worker storing the snapshot or local Codex history.'),
       branch: z.enum(['active', 'all']).optional().describe('ChatGPT share branch selection at import time; both branches are retained in the raw snapshot.'),
       turn_id: z.string().optional().describe('Filter thread/items/list to one turn.'),
@@ -374,6 +374,17 @@ export function registerSpecializedTools(registry, runtime) {
     },
     handler: async (args) => {
       try {
+        if (args.ccm_thread_id) {
+          if (args.action === 'import' || args.conversation_id || args.share_url) throw new Error('Select one history source.');
+          const { ccm_thread_id: id } = args;
+          if (args.action === 'export') {
+            const value = runtime.threadStore.export(id, args.format || 'json');
+            return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+          }
+          const value = runtime.threadStore.read(id, { ...args, mode: args.mode || (args.action === 'thread/read' ? 'text' : 'full') });
+          const { thread_id: target, ...data } = value;
+          return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: { ccm_thread_id: target, ...data } };
+        }
         const environment = runtime.environmentRegistry.resolve(args.environment_id);
         if (!environment.capabilities?.conversation) {
           throw new Error('Environment does not support conversation reading: ' + environment.id);
@@ -381,8 +392,8 @@ export function registerSpecializedTools(registry, runtime) {
         if (args.action === 'import' && !args.share_url) {
           throw new Error('share_url is required for import.');
         }
-        if (args.action !== 'import' && !(args.conversation_id || args.thread_id)) {
-          throw new Error('conversation_id or thread_id is required.');
+        if (args.action !== 'import' && !args.conversation_id) {
+          throw new Error('conversation_id or ccm_thread_id is required.');
         }
         const value = await runtime.workerHub.call(environment.id, 'conversation', {
           ...args, environment_id: environment.id,

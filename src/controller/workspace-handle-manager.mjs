@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ThreadStore, currentThreadId } from './thread-store.mjs';
 
 function publicHandle(record) {
   return {
@@ -14,7 +15,7 @@ function publicHandle(record) {
 }
 
 export class WorkspaceHandleManager {
-  constructor({ environmentRegistry, workerHub, stateFile = null, now = () => new Date(), audit = null } = {}) {
+  constructor({ environmentRegistry, workerHub, stateFile = null, threadStore = null, now = () => new Date(), audit = null } = {}) {
     if (!environmentRegistry || !workerHub) {
       throw new Error(
         'WorkspaceHandleManager requires environmentRegistry and workerHub.',
@@ -23,6 +24,7 @@ export class WorkspaceHandleManager {
     this.environmentRegistry = environmentRegistry;
     this.workerHub = workerHub;
     this.stateFile = stateFile || null;
+    this.threadStore = threadStore || new ThreadStore({ stateDir: stateFile && path.join(path.dirname(stateFile), 'threads') });
     this.handles = new Map();
     this.#load();
     this.now = now;
@@ -83,7 +85,7 @@ export class WorkspaceHandleManager {
     const parsed = JSON.parse(text);
     for (const value of parsed?.handles || []) {
       if (!value?.id || !value?.environment_id || !value?.workspace_id ||
-          !value?.kind || !value?.root) continue;
+          value?.kind !== 'registered' || !value?.root) continue;
       this.handles.set(String(value.id), {
         id: String(value.id),
         environmentId: String(value.environment_id),
@@ -131,20 +133,42 @@ export class WorkspaceHandleManager {
     return publicHandle(record);
   }
 
-  async createProjectless(environmentId = null) {
+  async createProjectless(environmentId = null, threadId = currentThreadId() || this.threadStore.create()) {
     const environment = this.environmentRegistry.resolve(environmentId);
-    const workspace = await this.workerHub.call(
+    const context = await this.threadStore.projectless(threadId, environment.id, () => this.workerHub.call(
       environment.id,
       'create_projectless_workspace',
       {},
       { timeoutMs: 10_000 },
-    );
-    return this.#create(environment.id, workspace);
+    ));
+    this.threadStore.bindDefault(threadId, context.workspace_handle);
+    return context;
   }
 
   async resolveOrCreate(handleId, environmentId = null) {
     if (handleId) return this.resolve(handleId);
     return this.createProjectless(environmentId);
+  }
+
+  async resolveThread(threadId, handleId, environmentId) {
+    const meta = this.threadStore.get(threadId);
+    if (handleId) {
+      if (environmentId) throw new Error('workspace_handle already determines the Worker');
+      const context = this.resolveRegistered(handleId);
+      this.threadStore.bindDefault(threadId, handleId);
+      return context;
+    }
+    if (meta.default_handle && !environmentId) return this.resolve(meta.default_handle);
+    if (meta.default_handle && environmentId) {
+      const context = this.resolve(meta.default_handle);
+      if (context.environment_id === environmentId) return context;
+    }
+    return this.createProjectless(environmentId, threadId);
+  }
+
+  resolveRegistered(handleId) {
+    if (!this.handles.has(handleId)) throw new Error('Unknown or expired registered workspace_handle: ' + handleId);
+    return this.resolve(handleId);
   }
 
   findRegistered(environmentId, workspace) {
@@ -194,6 +218,8 @@ export class WorkspaceHandleManager {
     const id = String(handleId || '');
     const record = this.handles.get(id);
     if (!record) {
+      const context = this.threadStore.contexts.get(id);
+      if (context) return context;
       throw new Error('Unknown or expired workspace_handle: ' + id);
     }
     if (trackActivity) this.#touch(record);

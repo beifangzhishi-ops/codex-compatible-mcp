@@ -412,7 +412,7 @@ test('owner management creates, registers and revokes persistent handles', async
 
     const tools = createToolRegistry(controller);
     const elevated = await tools.registry.get('exec_command').handler({
-      workspace_handle: first.workspace_handle,
+      thread_id: first.workspace_handle,
       cmd: 'Write-Output FULL_ACCESS_ESCALATED',
       sandbox_permissions: 'require_escalated',
     });
@@ -431,7 +431,7 @@ test('owner management creates, registers and revokes persistent handles', async
       '*** End Patch',
     ].join('\n');
     const isolated = await applyPatch.handler({
-      workspace_handle: first.workspace_handle,
+      thread_id: first.workspace_handle,
       patch: isolatedPatch,
     });
     assert.equal(isolated.structuredContent.workspace_kind, 'projectless');
@@ -458,7 +458,8 @@ test('owner management creates, registers and revokes persistent handles', async
     });
     assert.equal(implicitPatch.isError, undefined);
     assert.equal(implicitPatch.structuredContent.workspace_kind, 'projectless');
-    assert.notEqual(implicitPatch.structuredContent.workspace_handle, first.workspace_handle);
+    assert.equal(implicitPatch.structuredContent.workspace_handle, undefined);
+    assert.notEqual(implicitPatch.structuredContent.thread_id, first.workspace_handle);
     assert.equal(await fs.readFile(path.join(
       implicitPatch.structuredContent.workspace_root, 'implicitly-created.txt',
     ), 'utf8'), 'automatic context\n');

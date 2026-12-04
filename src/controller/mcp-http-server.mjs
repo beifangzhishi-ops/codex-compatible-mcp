@@ -115,7 +115,7 @@ function createProtocolServer(
   );
 
   // Keep the experimental peer out of GPT/unknown clients and the shared registry.
-  const sessionRegistry = usesEmbeddedImages(userAgent) ? new ToolRegistry() : toolRegistry;
+  const sessionRegistry = usesEmbeddedImages(userAgent) ? new ToolRegistry(toolRegistry.runtime) : toolRegistry;
   if (sessionRegistry !== toolRegistry) {
     for (const tool of toolRegistry.list()) sessionRegistry.register(tool);
     registerAudioProbe(sessionRegistry);

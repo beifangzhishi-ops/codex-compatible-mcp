@@ -1,15 +1,18 @@
 import * as z from 'zod/v4';
+import { wrapThreadTool } from '../controller/thread-tools.mjs';
 
 function qualifiedName(namespace, name) {
   return namespace ? namespace + '.' + name : name;
 }
 
 export class ToolRegistry {
-  constructor() {
+  constructor(runtime = null) {
     this.tools = new Map();
+    this.runtime = runtime;
   }
 
   register(tool) {
+    if (this.runtime?.threadStore) tool = wrapThreadTool(tool, this.runtime);
     if (!tool?.name) throw new Error('Tool name is required.');
     if (typeof tool.handler !== 'function') {
       throw new Error('Tool handler is required for ' + tool.name + '.');

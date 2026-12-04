@@ -380,13 +380,13 @@ test('conversation tool advertises unified import and read actions', async () =>
   const next = await tool.handler({ action: 'thread/turns/list', conversation_id: 'share:worker-a:opaque' });
   assert.equal(next.isError, undefined);
   assert.equal(runtime.calls[1].args.action, 'thread/turns/list');
-  const local = await tool.handler({ action: 'thread/read', thread_id: '01a1ad26-84a2-7b91-87bc-32b31a875889' });
+  const local = await tool.handler({ action: 'thread/read', conversation_id: '01a1ad26-84a2-7b91-87bc-32b31a875889' });
   assert.equal(local.isError, undefined);
-  assert.equal(runtime.calls[2].args.thread_id, '01a1ad26-84a2-7b91-87bc-32b31a875889');
+  assert.equal(runtime.calls[2].args.conversation_id, '01a1ad26-84a2-7b91-87bc-32b31a875889');
   const deepLink = 'codex://threads/01a1ad26-84a2-7b91-87bc-32b31a875889';
-  const deepRead = await tool.handler({ action: 'thread/read', thread_id: deepLink });
+  const deepRead = await tool.handler({ action: 'thread/read', conversation_id: deepLink });
   assert.equal(deepRead.isError, undefined);
-  assert.equal(runtime.calls[3].args.thread_id, deepLink);
+  assert.equal(runtime.calls[3].args.conversation_id, deepLink);
   assert.match(tool.description, /codex:\/\/threads\//);
 });
 
@@ -397,7 +397,7 @@ test('conversation capability guard does not invoke an old Worker or trigger qua
   const registry = new ToolRegistry();
   registerSpecializedTools(registry, runtime);
   const result = await registry.get('ccm-extra.conversation').handler({
-    action: 'thread/read', thread_id: '01a1ad26-84a2-7b91-87bc-32b31a875889', environment_id: 'noha',
+    action: 'thread/read', conversation_id: '01a1ad26-84a2-7b91-87bc-32b31a875889', environment_id: 'noha',
   });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /does not support conversation/);

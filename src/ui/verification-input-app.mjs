@@ -102,7 +102,8 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
       await request('ui/update-model-context', {
         content: [{ type: 'text',
           text: 'Verification input was delivered directly to the CCM process session. ' +
-            processStatus + ' The input value is not in model context.' }]
+            processStatus + ' The input value is not in model context.' +
+            (current?.thread_id ? ' Thread ID: ' + current.thread_id + '; session ID: ' + current.session_id + '.' : '') }]
       }, 10000);
     } catch {
       status.textContent += ' Send a chat message to continue.';

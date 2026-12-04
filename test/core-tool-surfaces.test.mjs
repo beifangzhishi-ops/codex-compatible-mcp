@@ -273,7 +273,7 @@ test('only Worker discovery and execution are model-facing', async () => {
   for (const name of ['select_workspace','register_workspace','unregister_workspace','list_projects']) assert.equal(registry.get(name), null);
   assert.match(
     registry.get('exec_command').inputSchema.workspace_handle.description,
-    /If user\/project instructions supply one.*reuse it directly/,
+    /Use the supplied handle for the intended workspace/,
   );
   assert.equal(Object.hasOwn(registry.get('exec_command').inputSchema, 'environment_id'), true);
   for (const name of ['exec_command', 'apply_patch', 'view_image']) {
@@ -285,7 +285,7 @@ test('only Worker discovery and execution are model-facing', async () => {
   );
   assert.match(
     registry.get('exec_command').description,
-    /Reuse workspace_handle for routing\/cwd and session ownership/i,
+    /Reuse thread_id for routing and session ownership/i,
   );
   assert.match(
     registry.get('exec_command').description,
@@ -302,11 +302,11 @@ test('only Worker discovery and execution are model-facing', async () => {
   assert.ok(registry.get('exec_command').description.length < 2700);
   assert.match(
     registry.get('apply_patch').description,
-    /ask the owner for the handle if missing/i,
+    /use its workspace handle or the thread already bound to it/i,
   );
   assert.match(
     registry.get('view_image').description,
-    /Use a supplied registered-project handle/i,
+    /explicitly select a registered workspace_handle/i,
   );
 
   assert.match(registry.get('request_verification_input').description, /wait for its automatic code-free follow-up/i);
