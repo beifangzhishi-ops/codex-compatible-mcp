@@ -1,16 +1,18 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CCM_ICON_PATH, CCM_ICON_ROUTE, readCcmIcon } from '../src/server-icon.mjs';
-import { loadConfig } from './config.mjs';
+import { loadConfig, createConfig } from './config.mjs';
 import {
   OAuthError,
   OAuthStore,
   OAUTH_SCOPE,
   constantTimeEqual,
   createPkceChallenge,
+  createOpaqueValue,
 } from './oauth.mjs';
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -141,16 +143,43 @@ function getContentType(request) {
     .toLowerCase();
 }
 
+function sourceIP(request, runtime) {
+  const ip = request.headers['cf-connecting-ip'];
+  return runtime.trustCloudflare && typeof ip === 'string' && isIP(ip)
+    ? ip : String(request.socket?.remoteAddress || 'unknown');
+}
+
+function recentFailures(map, key, now, windowMs) {
+  for (const [k, values] of map) {
+    const recent = values.filter(t => now - t < windowMs);
+    if (recent.length) map.set(k, recent); else map.delete(k);
+  }
+  return map.get(key) || [];
+}
+function securityEvent(runtime, event, fields = {}) {
+  appendHttpTrace(runtime, 'SECURITY ' + JSON.stringify({event, ...fields}));
+}
+function recordConsentFailure(request, runtime) {
+  const now = Date.now(), key = sourceIP(request, runtime);
+  const map = runtime.consentFailures;
+  const recent = recentFailures(map, key, now, 15 * 60_000);
+  if (map.size < 4096 || map.has(key)) map.set(key, [...recent, now]);
+  runtime.globalConsentFailures = runtime.globalConsentFailures.filter(t => now - t < 600_000);
+  if (runtime.globalConsentFailures.length < 20) {
+    runtime.globalConsentFailures.push(now);
+    if (runtime.globalConsentFailures.length === 20) securityEvent(runtime, 'consent_failure_threshold');
+  }
+  securityEvent(runtime, 'consent_failed', {ip:key});
+}
 function consumeRegistrationBudget(request, runtime) {
   const now = Date.now();
-  const key = String(request.socket?.remoteAddress || 'unknown');
-  const recent = (runtime.registrationAttempts.get(key) || [])
-    .filter((timestamp) => now - timestamp < REGISTRATION_WINDOW_MS);
+  const key = sourceIP(request, runtime);
+  const recent = recentFailures(runtime.registrationAttempts, key, now, REGISTRATION_WINDOW_MS);
   if (recent.length >= REGISTRATION_MAX_ATTEMPTS) {
     throw new OAuthError('temporarily_unavailable', 'Too many client registration attempts.', 429);
   }
   recent.push(now);
-  runtime.registrationAttempts.set(key, recent);
+  if (runtime.registrationAttempts.size < 4096 || runtime.registrationAttempts.has(key)) runtime.registrationAttempts.set(key, recent);
 }
 
 async function readJson(request) {
@@ -198,6 +227,19 @@ function appendHttpTrace(runtime, message) {
   try {
     fs.appendFileSync(path.join(runtime.config.logDir, 'ccm-http.log'), '[' + new Date().toISOString() + '] ' + message + '\n', 'utf8');
   } catch {}
+}
+
+function recentSecurityEvents(runtime) {
+  let fd;
+  try {
+    fd=fs.openSync(path.join(runtime.config.logDir,'ccm-http.log'),'r');
+    const size=fs.fstatSync(fd).size, length=Math.min(size,1024*1024), buffer=Buffer.alloc(length);
+    fs.readSync(fd,buffer,0,length,size-length);
+    return buffer.toString('utf8').split('\n').filter(line=>/^\[.*?\] SECURITY /.test(line)).slice(-30).reverse().map(line=>{
+      const end=line.indexOf('] SECURITY ');
+      try{return {time:line.slice(1,end),...JSON.parse(line.slice(end+11))};}catch{return null;}
+    }).filter(Boolean);
+  } catch {return [];} finally {if(fd!==undefined)fs.closeSync(fd);}
 }
 
 function traceField(value) {
@@ -422,13 +464,19 @@ async function handleConsent(request, response, runtime, url) {
     sendJson(response, 405, { error: 'method_not_allowed' }, { noStore: true });
     return;
   }
-  if (
-    !runtime.approvalSecret ||
-    !constantTimeEqual(approvalSecret, runtime.approvalSecret)
-  ) {
+  const ip = sourceIP(request, runtime);
+  if (recentFailures(runtime.consentFailures, ip, Date.now(), 15 * 60_000).length >= 5) {
+    response.setHeader('Retry-After', '900');
+    sendHtml(response, 429, '<p>Too many failed authorization attempts. Retry later.</p>');
+    return;
+  }
+  if (!constantTimeEqual(approvalSecret, loadApprovalSecret(runtime.config))) {
+    recordConsentFailure(request, runtime);
     sendHtml(response, 403, '<!doctype html><meta charset="utf-8"><p>Approval secret is incorrect.</p>');
     return;
   }
+  runtime.consentFailures.delete(ip);
+  securityEvent(runtime, 'consent_granted', {ip, clientId:authorizationRequest.clientId, resource:runtime.config.resource});
   const code = runtime.store.createAuthorizationCode(authorizationRequest);
   const location = new URL(authorizationRequest.redirectUri);
   location.searchParams.set('code', code);
@@ -531,6 +579,7 @@ async function handleToken(request, response, runtime) {
       { noStore: true, cors: true },
     );
   } catch (error) {
+    if (error.refreshReplay) securityEvent(runtime, 'refresh_replay', {outcome:error.refreshReplay, ip:sourceIP(request,runtime)});
     sendOAuthError(response, error);
   }
 }
@@ -1083,6 +1132,13 @@ async function handleProtectedMcp(request, response, runtime, url) {
   const accessToken = parseBearerToken(request);
   const accessRecord = accessToken ? runtime.store.validateAccessToken(accessToken, runtime.config.resource) : null;
   if (!accessRecord) {
+    if (accessToken) {
+      const key=sourceIP(request,runtime), now=Date.now();
+      const failures=recentFailures(runtime.invalidTokenAttempts,key,now,60_000);
+      if(failures.length>=60){response.setHeader('Retry-After','60');sendJson(response,429,{error:'too_many_requests'},{noStore:true});return;}
+      if(runtime.invalidTokenAttempts.size<4096 || runtime.invalidTokenAttempts.has(key)) runtime.invalidTokenAttempts.set(key,[...failures,now]);
+      if(failures.length===19) securityEvent(runtime,'invalid_token_threshold',{ip:key});
+    }
     sendUnauthorized(response, runtime.config);
     return;
   }
@@ -1204,6 +1260,9 @@ async function handleProtectedMcp(request, response, runtime, url) {
 
 async function handleRequest(request, response, runtime) {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
+  if (runtime.trustCloudflare && !(AUTHORIZATION_DISCOVERY_PATHS.has(url.pathname) || RESOURCE_DISCOVERY_PATHS.has(url.pathname) || [AUTHORIZATION_PATH,CONSENT_PATH,REGISTER_PATH,TOKEN_PATH,REVOKE_PATH,MCP_PATH,CCM_ICON_ROUTE].includes(url.pathname) || DOWNLOAD_ROUTE.test(url.pathname))) {
+    sendJson(response,404,{error:'not_found'}); return;
+  }
   if (url.pathname === CCM_ICON_ROUTE) {
     if (request.method === 'OPTIONS') {
       response.writeHead(204, {
@@ -1315,7 +1374,7 @@ export function createCcmOAuthServer(options = {}) {
   const store = options.oauthStore ?? new OAuthStore(config.stateFile);
   const logger = options.logger ?? console;
   const upstreamUrl = options.upstreamUrl ?? config.upstreamUrl;
-  const approvalSecret = loadApprovalSecret(config);
+  loadApprovalSecret(config);
   fs.mkdirSync(path.dirname(config.stateFile), { recursive: true });
   fs.mkdirSync(config.logDir, { recursive: true });
   const runtime = {
@@ -1325,7 +1384,10 @@ export function createCcmOAuthServer(options = {}) {
     logger,
     upstreamUrl,
     downloadUpstreamPort: options.downloadUpstreamPort ?? 18209,
-    approvalSecret,
+    trustCloudflare: options.trustCloudflare === true,
+    consentFailures: new Map(),
+    invalidTokenAttempts: new Map(),
+    globalConsentFailures: [],
     upstreamSession: null,
     registrationAttempts: new Map(),
     server: null,
@@ -1386,10 +1448,46 @@ export async function closeCcmOAuthServer(runtime) {
   });
 }
 
+export function createOAuthOwnerServer(runtime) {
+  const config = runtime.config;
+  return http.createServer(async (req,res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/oauth-owner' ||
+        !constantTimeEqual(req.headers.authorization || '', 'Bearer '+loadApprovalSecret(config))) {
+        sendJson(res,403,{error:'forbidden'},{noStore:true}); return;
+      }
+      const body = await readJson(req);
+      if (!constantTimeEqual(req.headers.authorization || '', 'Bearer '+loadApprovalSecret(config))) {sendJson(res,403,{error:'forbidden'},{noStore:true});return;}
+      if (body.action === 'list') { sendJson(res,200,{authorizations:runtime.store.listAuthorizations(),events:recentSecurityEvents(runtime)},{noStore:true}); return; }
+      if (body.action === 'rotate') {
+        const secret = createOpaqueValue();
+        const temporary = config.approvalSecretFile+'.'+process.pid+'.tmp';
+        fs.writeFileSync(temporary,secret+'\n',{mode:0o600});
+        fs.renameSync(temporary,config.approvalSecretFile);
+      } else if (body.action === 'revoke') runtime.store.revokeFamily(body.id);
+      else if (body.action === 'revoke_all') runtime.store.revokeAll();
+      else {sendJson(res,400,{error:'invalid_action'},{noStore:true});return;}
+      securityEvent(runtime,'owner_'+body.action);
+      sendJson(res,200,{ok:true},{noStore:true});
+    } catch { sendJson(res,500,{error:'owner_action_failed'},{noStore:true}); }
+  });
+}
+
 async function main() {
   const config = loadConfig(process.cwd());
   const runtime = createCcmOAuthServer({ config });
   await listenCcmOAuthServer(runtime);
+  const runtimes = [runtime];
+  if (config.alternateOrigin) {
+    const alternate = createConfig({rootDir:config.rootDir, issuer:config.alternateOrigin+'/ccm',
+      resource:config.alternateOrigin+'/ccm/mcp', port:18210,
+      upstreamSessionFile:config.upstreamSessionFile+'.cf'});
+    const cf = createCcmOAuthServer({config:alternate, oauthStore:runtime.store, trustCloudflare:true});
+    try { await listenCcmOAuthServer(cf); runtimes.push(cf); }
+    catch { securityEvent(runtime,'alternate_listener_failed'); await closeCcmOAuthServer(cf); }
+  }
+  const owner = createOAuthOwnerServer(runtime);
+  await new Promise((resolve,reject)=>{owner.once('error',reject);owner.listen(18211,'127.0.0.1',resolve);});
   logMessage(
     console,
     'log',
@@ -1401,7 +1499,8 @@ async function main() {
       return;
     }
     shuttingDown = true;
-    await closeCcmOAuthServer(runtime);
+    await Promise.all(runtimes.map(closeCcmOAuthServer));
+    await new Promise(resolve=>owner.close(resolve));
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

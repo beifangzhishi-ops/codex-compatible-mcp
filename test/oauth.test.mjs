@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createConfig } from '../ccm-sidecar/config.mjs';
+import { migrateOAuthState } from '../scripts/migrate-oauth-state.mjs';
 import {
   OAuthStore,
   createPkceChallenge,
@@ -12,6 +13,7 @@ import {
 import {
   closeCcmOAuthServer,
   createCcmOAuthServer,
+  createOAuthOwnerServer,
   listenCcmOAuthServer,
 } from '../ccm-sidecar/server.mjs';
 
@@ -771,4 +773,91 @@ test('OAuth sidecar declines session-multiplexed GET SSE instead of sharing one 
     await closeCcmOAuthServer(runtime);
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('refresh replay tolerates immediate retry without revocation, revokes delayed replay', async () => {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ccm-oauth-replay-'));
+  try {
+    let now=Date.now();
+    const store=new OAuthStore(path.join(root,'state.json'),()=>now);
+    const client=store.registerClient(metadata());
+    const args={clientId:client.clientId,resource:'https://example.test/ccm/mcp',scope:'mcp',tokenTtlSeconds:3600};
+    const first=store.mintTokenPair(args);
+    const second=store.exchangeRefreshToken({...args,refreshToken:first.refreshToken});
+    assert.throws(()=>store.exchangeRefreshToken({...args,refreshToken:first.refreshToken}),e=>e.refreshReplay==='retry_window');
+    assert.ok(store.validateAccessToken(second.accessToken,args.resource));
+    now+=61_000;
+    assert.throws(()=>store.exchangeRefreshToken({...args,refreshToken:first.refreshToken}),e=>e.refreshReplay==='revoked');
+    assert.equal(store.validateAccessToken(second.accessToken,args.resource),null);
+    assert.equal(store.listAuthorizations().length,0);
+  } finally {await fs.rm(root,{recursive:true,force:true});}
+});
+
+test('parallel OAuth origins use resource-scoped tokens and CF listener denies private routes',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ccm-oauth-dual-'));
+  const config=origin=>createConfig({rootDir:root,readConfigFile:false,issuer:origin+'/ccm',resource:origin+'/ccm/mcp',approvalSecret:'test-only-secret-long-enough',port:0,allowEphemeral:true,upstreamSessionFile:path.join(root,new URL(origin).hostname+'.json')});
+  const ts=createCcmOAuthServer({config:config('https://ts.example')});
+  const cf=createCcmOAuthServer({config:config('https://cf.example'),oauthStore:ts.store,trustCloudflare:true});
+  try {
+    await listenCcmOAuthServer(ts);await listenCcmOAuthServer(cf);
+    const url=r=>'http://127.0.0.1:'+r.server.address().port;
+    const metadataPath='/.well-known/oauth-protected-resource/ccm/mcp';
+    assert.equal((await (await httpRequestLocal(url(ts)+metadataPath)).json()).resource,'https://ts.example/ccm/mcp');
+    assert.equal((await (await httpRequestLocal(url(cf)+metadataPath)).json()).resource,'https://cf.example/ccm/mcp');
+    assert.equal((await httpRequestLocal(url(cf)+'/health')).status,404);
+    const client=ts.store.registerClient(metadata());
+    const args={clientId:client.clientId,resource:ts.config.resource,scope:'mcp',tokenTtlSeconds:3600};
+    const token=ts.store.mintTokenPair(args);
+    assert.equal(cf.store.validateAccessToken(token.accessToken,cf.config.resource),null);
+    assert.ok(ts.store.validateAccessToken(token.accessToken,ts.config.resource));
+    const fields={client_id:client.clientId,redirect_uri:metadata().redirect_uris[0],response_type:'code',code_challenge:createPkceChallenge('A'.repeat(64)),code_challenge_method:'S256',resource:cf.config.resource,scope:'mcp',approval_secret:'wrong'};
+    const consent=ip=>httpRequestLocal(url(cf)+'/ccm/oauth/consent',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded','cf-connecting-ip':ip},body:new URLSearchParams(fields).toString()});
+    for(let i=0;i<5;i++)assert.equal((await consent('192.0.2.1')).status,403);
+    assert.equal((await consent('192.0.2.1')).status,429);
+    assert.equal((await consent('192.0.2.2')).status,403);
+  }finally{await closeCcmOAuthServer(ts);await closeCcmOAuthServer(cf);await fs.rm(root,{recursive:true,force:true});}
+});
+
+test('owner endpoint rotates only secret and supports explicit family revocation',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ccm-oauth-owner-'));
+  const secretFile=path.join(root,'secret.txt');
+  const old='old-secret-long-enough-for-test';
+  await fs.writeFile(secretFile,old);
+  const config=createConfig({rootDir:root,readConfigFile:false,issuer:'https://ts.example/ccm',resource:'https://ts.example/ccm/mcp',approvalSecretFile:secretFile,port:0,allowEphemeral:true});
+  const runtime=createCcmOAuthServer({config});
+  const owner=createOAuthOwnerServer(runtime);
+  try{
+    await new Promise(resolve=>owner.listen(0,'127.0.0.1',resolve));
+    const request=(action,secret=old,id)=>httpRequestLocal('http://127.0.0.1:'+owner.address().port+'/oauth-owner',{method:'POST',headers:{authorization:'Bearer '+secret,'content-type':'application/json'},body:JSON.stringify({action,id})});
+    const client=runtime.store.registerClient(metadata());
+    const args={clientId:client.clientId,resource:config.resource,scope:'mcp',tokenTtlSeconds:3600};
+    const token=runtime.store.mintTokenPair(args);
+    assert.equal((await request('list','wrong')).status,403);
+    assert.equal((await request('rotate')).status,200);
+    const fresh=(await fs.readFile(secretFile,'utf8')).trim();
+    assert.match(fresh,/^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(fresh,old);
+    assert.ok(runtime.store.validateAccessToken(token.accessToken,config.resource));
+    assert.equal((await request('list')).status,403);
+    const result=await (await request('list',fresh)).json();
+    assert.equal(result.authorizations.length,1);
+    assert.equal((await request('revoke',fresh,result.authorizations[0].id)).status,200);
+    assert.equal(runtime.store.validateAccessToken(token.accessToken,config.resource),null);
+  } finally {await new Promise(resolve=>owner.close(resolve));await closeCcmOAuthServer(runtime);await fs.rm(root,{recursive:true,force:true});}
+});
+
+test('explicit legacy OAuth migration keeps existing authorization state and does not overwrite destination',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ccm-oauth-migrate-'));
+  try{
+    await fs.mkdir(path.join(root,'.state'));await fs.mkdir(path.join(root,'protected'));
+    const old=path.join(root,'.state','ccm-oauth-state.json'), dest=path.join(root,'protected','state.json');
+    await fs.writeFile(old,'original');
+    const config={rootDir:root,stateFile:dest,approvalSecretFile:path.join(root,'protected','secret.txt'),upstreamSessionFile:path.join(root,'protected','session.json')};
+    migrateOAuthState(config);
+    assert.equal(await fs.readFile(dest,'utf8'),'original');
+    await assert.rejects(fs.stat(old),{code:'ENOENT'});
+    await fs.writeFile(old,'stale');
+    migrateOAuthState(config);
+    assert.equal(await fs.readFile(dest,'utf8'),'original');
+  }finally{await fs.rm(root,{recursive:true,force:true});}
 });

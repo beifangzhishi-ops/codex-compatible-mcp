@@ -24,7 +24,8 @@
       "CCM_UPSTREAM_SESSION_FILE": ".state/ccm-upstream-sessions.json",
       "CCM_APPROVAL_SECRET_FILE": ".state/ccm-approval-secret.bin",
       "CCM_LOG_DIR": "logs",
-      "CCM_TOKEN_TTL_SECONDS": "3600"
+      "CCM_TOKEN_TTL_SECONDS": "3600",
+      "CCM_ALTERNATE_ORIGIN": ""
     }
   },
   "worker": {

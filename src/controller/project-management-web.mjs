@@ -29,6 +29,17 @@ if(projectSearch){
 }
 document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='已复制'}catch{b.textContent='请手动复制'}});
 document.querySelectorAll('[data-remove]').forEach(f=>f.onsubmit=()=>confirm('确认注销该项目？文件不会删除，旧工作区句柄将失效。'));
+document.querySelectorAll('[data-oauth-confirm]').forEach(f=>f.onsubmit=()=>confirm(f.dataset.oauthConfirm));
+document.querySelectorAll('[data-oauth-copy]').forEach(f=>f.onsubmit=async event=>{
+  event.preventDefault();
+  const output=document.querySelector('#oauth-copy-result');
+  const pending=fetch('/',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(async r=>{if(!r.ok)throw Error('OAuth unavailable');return (await r.json()).secret;});
+  let clipboard;
+  try{if(typeof ClipboardItem==='function'&&navigator.clipboard?.write){const blob=pending.then(secret=>new Blob([secret],{type:'text/plain'}));blob.catch(()=>{});clipboard=navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]).then(()=>true,()=>false);}}catch{}
+  try{const secret=await pending;let copied=clipboard&&await clipboard;if(!copied)try{await navigator.clipboard.writeText(secret);copied=true;}catch{}
+    output.textContent=copied?'已复制授权密钥':secret;setTimeout(()=>{output.textContent='';},15000);
+  }catch{output.textContent='复制失败，请重试';}
+});
 const forms=[...document.querySelectorAll('[data-handle]')];
 let active=document.querySelector('.handle-result:not([hidden])'), timer;
 function dismiss(){clearTimeout(timer);if(active){active.hidden=true;active.querySelector('code').textContent='';active=null;}}
@@ -101,7 +112,26 @@ function globalRulesSection(rules, csrf) {
   return '<section><h2>全局规则</h2><p class="muted">保存后，下次调用 get_global_rules 即读取最新规则，无需重启 CCM 或刷新工具。</p>'+
     form('rules_save',csrf,hidden('revision',rules.revision)+'<label>模型全局规则<textarea name="rules" rows="10" maxlength="'+MAX_GLOBAL_RULES_LENGTH+'" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #bac4d1;border-radius:8px;resize:vertical">\n'+escape(rules.text)+'</textarea></label>','保存规则')+'</section>';
 }
-function dashboard(data, session, grants, rules) {
+function oauthSection(data,csrf) {
+  if (!data) return '';
+  if (data.error) return '<section><h2>OAuth</h2><p>OAuth 服务暂不可用</p></section>';
+  let body='<section><h2>OAuth 授权</h2><div class="actions">'+
+    form('oauth_copy',csrf,'','复制授权密钥','data-oauth-copy')+
+    form('oauth_rotate',csrf,'','一键轮换密钥','data-oauth-confirm="轮换密钥？现有授权仍然有效。"')+
+    form('oauth_revoke_all',csrf,'','撤销全部授权','data-oauth-confirm="所有客户端均需重新授权，确认？"','danger')+
+    '</div><code id="oauth-copy-result" aria-live="polite"></code>';
+  for(const a of data.authorizations || []) {
+    body+='<article><strong>'+escape(a.clientName)+'</strong><p class="muted">'+escape(a.resource)+' · 最近刷新 '+escape(new Date(a.refreshedAt).toLocaleString('zh-CN'))+' · 有效期至 '+escape(new Date(a.expiresAt).toLocaleString('zh-CN'))+'</p>'+
+      form('oauth_revoke',csrf,hidden('id',a.id),'撤销授权','data-oauth-confirm="确认撤销此授权？"','danger')+'</article>';
+  }
+  if(data.events?.length) {
+    body+='<details><summary>最近安全事件</summary>';
+    for(const e of data.events) body+='<p class="muted">'+escape(e.time)+' · '+escape(e.event)+' '+escape(e.ip || '')+' '+escape(e.outcome || '')+'</p>';
+    body+='</details>';
+  }
+  return body+'</section>';
+}
+function dashboard(data, session, grants, rules, oauth) {
   const flash = session.flash;
   session.flash = null;
   const registered = session.registered;
@@ -112,6 +142,7 @@ function dashboard(data, session, grants, rules) {
     body += '</section>';
   }
   body += fullAccessSection(grants, session.csrf);
+  body += oauthSection(oauth,session.csrf);
   body += globalRulesSection(rules, session.csrf);
   body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small class="muted">各电脑内按最近活跃排序，刷新后更新顺序。</small><small id="project-search-status" class="project-search-status" role="status"></small></div>';
   for (const env of data.environments) {
@@ -135,7 +166,7 @@ async function readForm(req) {
   for await (const chunk of req) { data += chunk; if (data.length > 65536) throw Error('Request too large.'); }
   return new URLSearchParams(data);
 }
-export function createProjectManagementServer(runtime, { publicOrigin, port=4193, list=listManagedProjects, manage=manageProject } = {}) {
+export function createProjectManagementServer(runtime, { publicOrigin, port=4193, list=listManagedProjects, manage=manageProject, oauthOwner=null } = {}) {
   const globalRules = runtime.globalRules || new GlobalRules();
   const origins = new Set(['http://127.0.0.1:'+port, 'http://localhost:'+port, ...(publicOrigin ? [publicOrigin] : [])]);
   const hosts = new Set([...origins].map(origin=>new URL(origin).host));
@@ -160,11 +191,20 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
           sessions.set(id,session);
           headers={'Set-Cookie':sessionCookie(id,secure,ttl/1000)};
         }
-        send(res,200,dashboard(await list(runtime),session,runtime.webFullAccess.list(),globalRules.read()),headers); return;
+        send(res,200,dashboard(await list(runtime),session,runtime.webFullAccess.list(),globalRules.read(),oauthOwner ? await oauthOwner('list').catch(()=>({error:true})) : null),headers); return;
       }
       const params=await readForm(req);
       const action=params.get('action');
       if(!session || params.get('csrf')!==session.csrf) { send(res,403,'请刷新页面后重试。'); return; }
+      if (oauthOwner && ['oauth_copy','oauth_rotate','oauth_revoke','oauth_revoke_all'].includes(action)) {
+        try {
+          const result=await oauthOwner(action.slice(6),params.get('id'));
+          if(action==='oauth_copy'){json(res,result);return;}
+          session.flash={message:'OAuth 操作已完成'};
+        } catch {session.flash={error:'OAuth 操作失败'};}
+        if(action==='oauth_copy'){send(res,503,'OAuth unavailable');return;}
+        redirect(res);return;
+      }
       if (action === 'rules_save') {
         try {
           globalRules.save(params.get('rules'), params.get('revision'));

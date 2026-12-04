@@ -151,6 +151,8 @@ export function createConfig(options = {}) {
     logDir: selectedLogDir,
     tokenTtlSeconds: selectedTtl,
     approvalSecret,
+    migrateLegacyState: values.CCM_MIGRATE_LEGACY_OAUTH_STATE === '1',
+    alternateOrigin: values.CCM_ALTERNATE_ORIGIN ? new URL(requireHttpsIdentity('CCM_ALTERNATE_ORIGIN', values.CCM_ALTERNATE_ORIGIN, '')).origin : null,
   });
 }
 

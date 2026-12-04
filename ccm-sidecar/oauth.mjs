@@ -103,6 +103,7 @@ function createEmptyState() {
     authorizationCodes: {},
     accessTokens: {},
     refreshTokens: {},
+    usedRefreshTokens: {},
   };
 }
 
@@ -137,6 +138,7 @@ export class OAuthStore {
       throw new Error('CCM OAuth state file has an unsupported format.');
     }
     parsed.refreshTokens = refreshTokens;
+    parsed.usedRefreshTokens ??= {};
     return parsed;
   }
 
@@ -152,7 +154,7 @@ export class OAuthStore {
 
   pruneExpired(now = this.clock()) {
     let changed = false;
-    for (const bucketName of ['authorizationCodes', 'accessTokens', 'refreshTokens']) {
+    for (const bucketName of ['authorizationCodes', 'accessTokens', 'refreshTokens', 'usedRefreshTokens']) {
       const bucket = this.state[bucketName];
       for (const [key, record] of Object.entries(bucket)) {
         if (!record || !Number.isFinite(record.expiresAt) || record.expiresAt <= now) {
@@ -351,6 +353,14 @@ export class OAuthStore {
     const tokenKey = hashOpaqueValue(refreshToken);
     const record = this.state.refreshTokens[tokenKey];
     if (!record || record.expiresAt <= this.clock()) {
+      const used = this.state.usedRefreshTokens[tokenKey];
+      if (used && used.clientId === clientId && used.resource === resource && used.expiresAt > this.clock()) {
+        const delayed = this.clock() - used.usedAt > 60_000;
+        if (delayed) this.revokeFamily(used.familyId);
+        const error = new OAuthError('invalid_grant', 'Refresh token is invalid or expired.');
+        error.refreshReplay = delayed ? 'revoked' : 'retry_window';
+        throw error;
+      }
       if (record) {
         delete this.state.refreshTokens[tokenKey];
         this.save();
@@ -369,6 +379,7 @@ export class OAuthStore {
     if (requestedScopes.some((item) => !originalScopes.has(item))) {
       throw new OAuthError('invalid_scope', 'Requested scope exceeds the original grant.');
     }
+    this.state.usedRefreshTokens[tokenKey] = { ...record, usedAt: this.clock() };
     delete this.state.refreshTokens[tokenKey];
     return this.mintTokenPair({
       clientId: record.clientId,
@@ -400,6 +411,31 @@ export class OAuthStore {
     return clone(record);
   }
 
+  listAuthorizations() {
+    this.pruneAndSave();
+    return Object.values(this.state.refreshTokens).map(record => ({
+      id: record.familyId, clientName: this.state.clients[record.clientId]?.clientName || 'Unknown',
+      resource: record.resource, refreshedAt: record.createdAt, expiresAt: record.expiresAt,
+    }));
+  }
+
+  revokeFamily(familyId) {
+    if (typeof familyId !== 'string' || !familyId) return false;
+    let changed = false;
+    for (const bucketName of ['accessTokens', 'refreshTokens', 'usedRefreshTokens']) {
+      for (const [key, record] of Object.entries(this.state[bucketName])) {
+        if (record.familyId === familyId) { delete this.state[bucketName][key]; changed = true; }
+      }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
+  revokeAll() {
+    for (const bucketName of ['accessTokens','refreshTokens','usedRefreshTokens','authorizationCodes']) this.state[bucketName] = {};
+    this.save();
+  }
+
   revokeToken(token) {
     this.pruneAndSave();
     if (typeof token !== 'string' || !token) {
@@ -411,12 +447,7 @@ export class OAuthStore {
       return false;
     }
     if (record.familyId) {
-      for (const [key, candidate] of Object.entries(this.state.accessTokens)) {
-        if (candidate.familyId === record.familyId) delete this.state.accessTokens[key];
-      }
-      for (const [key, candidate] of Object.entries(this.state.refreshTokens)) {
-        if (candidate.familyId === record.familyId) delete this.state.refreshTokens[key];
-      }
+      return this.revokeFamily(record.familyId);
     } else {
       delete this.state.accessTokens[tokenKey];
       delete this.state.refreshTokens[tokenKey];

@@ -42,7 +42,13 @@ if([string]$configData.controller.env.CCM_RESOURCE -match '(example\.invalid|you
     throw 'Set the public hostname in ccm.config.json or rerun with -PublicBaseUrl.'
 }
 
+if($configData.controller.env.CCM_APPROVAL_SECRET_FILE){
+    $configuredSecret=[string]$configData.controller.env.CCM_APPROVAL_SECRET_FILE
+    if([IO.Path]::IsPathRooted($configuredSecret)){ $secretFile=$configuredSecret }
+    else { $secretFile=Join-Path $repoRoot $configuredSecret }
+}
 if(-not (Test-Path -LiteralPath $secretFile)){
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $secretFile) | Out-Null
     [IO.File]::WriteAllText(
         $secretFile,
         (NewRandomToken)+"`n",
