@@ -116,13 +116,11 @@ currently use the MCP icon metadata to fill that icon field automatically.
 The MCP `initialize` response embeds the same PNG in `serverInfo.icons` as a
 `data:image/png;base64,...` URI, so the client does not need to fetch an external
 image. Gemini's actual icon rendering has not yet been verified.
-The public PNG remains directly accessible at `<CCM_RESOURCE origin>/ccm/preview/icon.png`
+The public PNG is directly accessible at `<CCM_ALTERNATE_ORIGIN>/ccm/preview/icon.png`
 without credentials, supporting GET, HEAD and cross-origin retrieval (including
 OPTIONS). This does not change CORS on OAuth or MCP endpoints.
 
-The public Tailscale Funnel routes the existing `/ccm/preview/*` prefix, but not
-arbitrary new `/ccm/*` paths. Serving the static icon under that existing prefix
-therefore works without a Funnel configuration change. The reserved filename
+The Cloudflare OAuth listener serves the exact static icon path. The reserved filename
 `icon.png` is not a temporary file token and has no file-transfer expiry.
 
 The current artwork was generated with the independent CPA ImgGen Skill using
@@ -550,10 +548,10 @@ MCP Controller: 127.0.0.1:18209
 WorkerHub:      127.0.0.1:18301
 ```
 
-For Tailscale Funnel, apply the path routes after the sidecar is healthy:
+Configure the private publication endpoint after the sidecar is healthy:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure-ccm-funnel.ps1 -Apply
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure-ccm-publish-serve.ps1 -Apply
 ```
 
 The public MCP resource is `https://<host>/ccm/mcp`. Runtime OAuth configuration is stored under `controller.env` in ignored root `ccm.config.json`; OAuth tokens/state and the local approval secret remain under ignored `.state/`.
@@ -562,11 +560,11 @@ OAuth owner controls are in the existing private 4193 management page. The secre
 
 Consent failures are limited to five per source in 15 minutes; valid MCP calls and refreshes are not limited by this policy. Invalid bearer requests have a separate rate limit. Refresh rotation records used token hashes; a duplicate within 60 seconds is rejected without revoking the family, while later reuse for the same client/resource revokes the family. Security events are recorded in the existing HTTP log. The TS listener uses the socket address; only the dedicated Cloudflare listener trusts CF-Connecting-IP.
 
-Set controller.env.CCM_ALTERNATE_ORIGIN to a second HTTPS origin to enable the dedicated 127.0.0.1:18210 Cloudflare listener. It has its own issuer, resource and upstream session file, shares the primary store and secret, and accepts only explicitly allowed OAuth, MCP and icon paths. Tokens are resource-bound. Keep the primary TS issuer/resource and its MCP/OAuth Funnel routes during trial use. Both endpoints share the Controller. Configure `CCM_PUBLISH_ORIGIN` as the private Tailnet HTTPS origin and use Tailscale Serve on port 4194 to forward to `127.0.0.1:18212`; never enable Funnel or Cloudflare forwarding for this listener. Apply `scripts/configure-ccm-publish-serve.ps1 -Apply` to configure the private listener route and remove the public download and preview-prefix routes while retaining the exact public icon path. OAuth state, secret and both upstream session files live in `.state/oauth/`. Controller rules, Thread history, approval receipts and transfer state live in `.state/controller/`. The root `.state/` and `logs/` are ignored by Git. Keep the existing access controls on state directories. Native sandbox and operating-system service state keep their own locations. An explicitly configured `CCM_STATE_RELOCATION_SOURCE` is used only for an offline same-volume state relocation before the Controller and sidecar start; preflight destination collisions, preserve all state and clear the setting after verification.
+Set `controller.env.CCM_ALTERNATE_ORIGIN` to the public Cloudflare HTTPS origin for the dedicated `127.0.0.1:18210` listener. It has its own issuer, resource and upstream session file, shares the primary store and secret, and accepts only explicitly allowed OAuth, MCP and icon paths. Tokens are resource-bound. Cloudflare is the sole public CCM ingress. The primary TS issuer/resource and listener on 18208 remain local/Tailnet-only; all CCM routes on the public Tailscale Funnel were removed on 2026-12-04. Both listeners share the Controller. Configure `CCM_PUBLISH_ORIGIN` as the private Tailnet HTTPS origin and use Tailscale Serve on port 4194 to forward to `127.0.0.1:18212`. Apply `scripts/configure-ccm-publish-serve.ps1 -Apply` to configure that private listener. Never enable Funnel or Cloudflare forwarding for the publication listener. OAuth state, secret and both upstream session files live in `.state/oauth/`. Controller rules, Thread history, approval receipts and transfer state live in `.state/controller/`. The root `.state/` and `logs/` are ignored by Git. Keep the existing access controls on state directories. Native sandbox and operating-system service state keep their own locations. An explicitly configured `CCM_STATE_RELOCATION_SOURCE` is used only for an offline same-volume state relocation before the Controller and sidecar start; preflight destination collisions, preserve all state and clear the setting after verification.
 
-Funnel is CCM's public **ingress/control path** only. It lets a remote MCP client continue reaching the OAuth sidecar and Controller even when a Worker's ordinary outbound proxy is unhealthy, but it is not a SOCKS proxy, HTTP CONNECT proxy, NAT gateway, or general egress service. A Worker child process such as `git`, `curl`, `npm`, or `pip` creates its own outbound connection and cannot route that new connection "back through" Funnel. Child-process egress is controlled independently by the proxy/direct mode described below.
+Cloudflare Tunnel is CCM's public **ingress/control path**. Worker child processes such as `git`, `curl`, `npm`, or `pip` create independent outbound connections controlled by the proxy/direct mode described below.
 
-仅在 Controller `/ccm/health`、OAuth 网关 `/health`、本地 MCP 调用及 Worker 状态均正常，但 Host 调用 CCM 持续报连接失败或 `-32603 Internal error`，且 OAuth 网关没有对应请求日志时，可尝试在 CCM 入口所在的 Windows 机器上以管理员身份打开 PowerShell，执行 `Restart-Service -Name Tailscale` 重启 Tailscale 系统服务；仅退出并重开任务栏程序不足以重启该服务，恢复以真实 Host 工具调用成功且网关出现对应成功请求日志为准。
+若 Controller `/ccm/health`、OAuth 网关 `/health`、本地 MCP 调用及 Worker 状态正常，而公网 Host 调用失败且网关无对应请求日志，检查 Cloudflare Tunnel 的连接状态、入口规则及公开 OAuth 元数据；恢复以真实 Host 工具调用成功为准。
 
 ### ChatGPT MCP tool refresh
 
@@ -674,7 +672,7 @@ node scripts/manage-child-proxy.mjs direct
 
 `status` reports the current mode and, in `proxy` mode, the proxy URL that would currently be discovered. The state writer uses a same-directory temporary file plus rename, so normal mode changes are atomic. If the state file is manually corrupted, a running Worker keeps the last known-good mode and logs the invalid update until valid state is restored.
 
-This switch applies only to commands spawned by the Worker, including normal pipe, PTY, sandboxed, trusted, and full-access execution paths. It does not change the WorkerHub connection, Controller/OAuth sidecar networking, Tailscale Funnel ingress, or `receive_file`'s own HTTP(S) transfer proxy selection.
+This switch applies only to commands spawned by the Worker, including normal pipe, PTY, sandboxed, trusted, and full-access execution paths. It does not change the WorkerHub connection, Controller/OAuth sidecar networking, Cloudflare ingress, or `receive_file`'s own HTTP(S) transfer proxy selection.
 
 ## Sandbox and platform support
 
