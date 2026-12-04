@@ -81,4 +81,15 @@ source limitations. Local reads do not resume sessions, and capability
 negotiation prevents a Controller from issuing an unknown method to an older
 Worker. Upstream execution/sandbox parity status is unchanged.
 
+**Catalog (2026-12-04):** Reviewed `ThreadListParams.ts` and
+`ThreadListResponse.ts` under `codex-rs/app-server-protocol/schema/typescript/v2/`
+at `ed8eac40832e6a79f30eaeb3c521912f231d43eb`. CCM's owner-approved Host adapter
+uses `thread/list` with opaque cursor, limit and descending order, but merges
+multiple history sources and Workers, defaults to recent activity rather than
+creation time, includes archived local sessions, and filters workspace by
+substring rather than upstream exact cwd. The Windows Worker reads native
+session headers and index titles without resuming or modifying Codex sessions.
+Catalog behavior is covered by `test/thread-catalog.test.mjs`, MCP HTTP tests,
+and `tools/conversation/test_conversation.py`; it is not native App Server parity.
+
 **Dynamic permission context and Guardian guidance (2026-12-03):** Compared the pinned Codex Core MCP revision `f71db9f8e68a85ece03e8cbe93030ceed8254281`, `codex-rs/prompts/src/permissions_instructions.rs` and `model_messages/{permissions,guardian}.rs`, with the 6v Codex model catalog fetched 2026-11-26T16:35:05Z (client 0.171.0, GPT-6.2 Sol). CCM derives permission summaries from the resolved Worker on workspace-bound tool results instead of injecting a session-entry developer message. The effective profile is captured at dispatch and retained for session polls; the baseline remains separate. Image-only outputs retain metadata-only summaries. Guardian receives the baseline and Worker platform and returns updated safe post-denial guidance. The catalog's Guardian v2 asynchronous classifier targets a different computer/browser review pipeline and is not substituted for CCM's synchronous escalation reviewer. Native authorization checks, sandbox, one-shot claims, error/retry handling and reviewer policy remain unchanged.

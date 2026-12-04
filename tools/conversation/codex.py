@@ -99,6 +99,53 @@ def find_local(thread_id, home):
     return matches[0]
 
 
+def list_local(home, env):
+    """Read only session headers, native titles and file metadata, not full rollouts."""
+    titles = {}
+    index = home / 'session_index.jsonl'
+    if index.is_file() and index.resolve().is_relative_to(home.resolve()):
+        with index.open(encoding='utf-8') as stream:
+            for line in stream:
+                try:
+                    row = json.loads(line)
+                    if isinstance(row.get('thread_name'), str):
+                        titles[row['id']] = row['thread_name'][:240]
+                except (ValueError, KeyError, AttributeError):
+                    continue
+    items, skipped = {}, 0
+    duplicates = set()
+    for base in (home / 'sessions', home / 'archived_sessions'):
+        if not base.is_dir():
+            continue
+        for file in base.rglob('*.jsonl'):
+            thread_id = file.stem[-36:].lower()
+            if not UUID.fullmatch(thread_id):
+                continue
+            try:
+                if not file.resolve().is_relative_to(base.resolve()):
+                    raise ValueError('Session path escapes home')
+                with file.open('rb') as stream:
+                    row = json.loads(stream.readline(2 * 1024 * 1024))
+                meta = row.get('payload') or {}
+                if row.get('type') != 'session_meta' or thread_uuid(meta.get('id')) != thread_id:
+                    raise ValueError('Invalid session header')
+                stat = file.stat()
+                if thread_id in items or thread_id in duplicates:
+                    items.pop(thread_id, None)
+                    duplicates.add(thread_id)
+                    raise ValueError('Duplicate Codex thread UUID')
+                items[thread_id] = {
+                    'source_type': 'codex-local', 'conversation_id': f'codex:{env}:{thread_id}',
+                    'environment_id': env, 'title': titles.get(thread_id) or 'Codex ' + thread_id,
+                    'created_at': meta.get('timestamp') or row.get('timestamp'),
+                    'updated_at': datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                    'cwd': meta.get('cwd'), 'archived': base.name == 'archived_sessions',
+                }
+            except (OSError, ValueError, AttributeError, TypeError):
+                skipped += 1
+    return list(items.values()), skipped
+
+
 def local_text(payload):
     kind = payload.get('type')
     if kind == 'message':

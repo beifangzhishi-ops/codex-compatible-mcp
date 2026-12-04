@@ -8,7 +8,7 @@ import re
 import sys
 import tempfile
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
@@ -21,7 +21,7 @@ STORE = ROOT / ".state" / "conversations"
 EXPORTS = ROOT / ".cache" / "conversation"
 SHARE_ID = re.compile(r"^share:([A-Za-z0-9_.-]{1,128}):([a-f0-9]{64})$")
 LOCAL_ID = re.compile(r"^codex:([A-Za-z0-9_.-]{1,128}):([0-9a-fA-F-]{36})$")
-ACTIONS = ("import", "thread/read", "thread/turns/list", "thread/items/list", "export")
+ACTIONS = ("import", "thread/list", "thread/read", "thread/turns/list", "thread/items/list", "export")
 TOOL_AUDIT_FIELDS = ('public_tool_record_count', 'redacted_tool_result_count')
 
 
@@ -154,6 +154,57 @@ def load(args, env):
     doc["conversation_id"] = ref
     doc["environment_id"] = env
     return doc
+
+
+def list_catalog(args, env):
+    source = args.get('source', 'all')
+    direction = args.get('sort_direction', 'desc')
+    limit = args.get('limit', 20)
+    check(source in ('all', 'codex', 'codex-share', 'chatgpt', 'gemini'), 'Invalid catalog source')
+    check(direction in ('asc', 'desc') and type(limit) is int and 1 <= limit <= 50, 'Invalid catalog pagination')
+    workspace = args.get('workspace')
+    check(workspace is None or isinstance(workspace, str), 'Invalid workspace filter')
+    items, skipped = [], 0
+    if source in ('all', 'codex'):
+        local, skipped = codex.list_local(codex_home(), env)
+        items.extend(local)
+    if source != 'codex' and not workspace and STORE.is_dir():
+        for file in STORE.glob('*.json'):
+            if not re.fullmatch(r'[a-f0-9]{64}', file.stem):
+                continue
+            try:
+                if not file.resolve().is_relative_to(STORE.resolve()):
+                    raise ValueError('Snapshot path escapes store')
+                doc = json.loads(file.read_text(encoding='utf-8'))
+                if doc.get('schema_version') != 1 or doc.get('environment_id') != env:
+                    continue
+                kind = doc.get('source_type')
+                group = {'chatgpt': 'chatgpt', 'chatgpt-rendered': 'chatgpt', 'gemini': 'gemini', 'codex': 'codex-share'}.get(kind)
+                if not group or (source != 'all' and source != group):
+                    continue
+                items.append({'source_type': kind, 'conversation_id': f'share:{env}:{file.stem}',
+                              'environment_id': env, 'title': str(doc.get('title') or '')[:240],
+                              'updated_at': doc.get('imported_at'), 'imported_at': doc.get('imported_at'),
+                              'branch': doc.get('branch'), 'source_url': doc.get('source_url'),
+                              'item_count': len(doc.get('records') or []), **tool_audit_metadata(doc)})
+            except (OSError, ValueError, TypeError, AttributeError):
+                skipped += 1
+    if workspace:
+        items = [item for item in items if workspace.lower() in str(item.get('cwd') or '').lower()]
+    def key(item):
+        try:
+            date = datetime.fromisoformat(item.get('updated_at') or '')
+            timestamp = (date - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1)
+        except (ValueError, TypeError, OverflowError):
+            timestamp = 0
+        return (timestamp, item['conversation_id'])
+    items.sort(key=key, reverse=direction == 'desc')
+    total = len(items)
+    after = args.get('after')
+    if after is not None:
+        check(isinstance(after, list) and len(after) == 2 and type(after[0]) is int and isinstance(after[1], str), 'Invalid catalog cursor')
+        items = [item for item in items if (key(item) < tuple(after) if direction == 'desc' else key(item) > tuple(after))]
+    return {'items': items[:limit], 'total': total, 'has_more': len(items) > limit, 'skipped': skipped}
 
 
 def records_of(doc):
@@ -306,6 +357,8 @@ def execute(args):
     check(isinstance(env, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", env), "Invalid environment_id")
     if args["action"] == "import":
         return import_share(args, env)
+    if args["action"] == "thread/list":
+        return list_catalog(args, env)
     doc = load(args, env)
     if args["action"] == "thread/read":
         return metadata(doc)

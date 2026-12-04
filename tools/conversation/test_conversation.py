@@ -1,5 +1,9 @@
 import json
 import sys
+import os
+import shutil
+import uuid
+from contextlib import contextmanager
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +12,56 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conversation as c
 
 
+@contextmanager
+def catalog_fixture(parent):
+    root = parent / ('catalog-' + uuid.uuid4().hex)
+    root.mkdir()
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root)
+
+
 class ConversationTests(unittest.TestCase):
+    def test_catalog_lists_saved_sources_local_and_archived_with_keyset_pagination(self):
+        with catalog_fixture(self.root) as root:
+            home = root / 'codex'
+            store = root / 'snapshots'
+            store.mkdir()
+            ids = ['01a1ad26-84a2-7b91-87bc-32b31a875889', '01a1ad26-84a2-7b91-87bc-32b31a875888']
+            for idx, thread in enumerate(ids):
+                folder = home / ('sessions' if idx == 0 else 'archived_sessions')
+                folder.mkdir(parents=True)
+                file = folder / ('rollout-' + thread + '.jsonl')
+                file.write_text(json.dumps({
+                    'type': 'session_meta', 'payload': {'id': thread, 'cwd': 'C:/work/alpha' if idx == 0 else 'C:/work/beta', 'timestamp': '2026-01-01T00:00:00Z'}
+                }) + '\n', encoding='utf-8')
+                os.utime(file, (1767225610 + idx, 1767225610 + idx))
+            (home / 'session_index.jsonl').write_text(json.dumps({'id': ids[0], 'thread_name': 'Native title'}) + '\n', encoding='utf-8')
+            for i, kind in enumerate(('chatgpt', 'chatgpt-rendered', 'gemini', 'codex')):
+                doc = {'schema_version': 1, 'source_type': kind, 'environment_id': '6v', 'title': kind,
+                       'imported_at': f'2026-01-01T00:00:0{i}.123456+00:00', 'records': [{'text': 'body must not appear'}]}
+                (store / (str(i) * 64 + '.json')).write_text(json.dumps(doc), encoding='utf-8')
+            (store / ('f' * 64 + '.json')).write_text('bad json', encoding='utf-8')
+            with patch.object(c, 'STORE', store), patch.object(c, 'codex_home', return_value=home):
+                args = {'action': 'thread/list', 'environment_id': '6v'}
+                first = c.execute(dict(args, limit=2))
+                self.assertEqual(first['total'], 6)
+                self.assertTrue(first['has_more'])
+                self.assertEqual(first['skipped'], 1)
+                self.assertEqual({item['source_type'] for item in first['items']}, {'codex-local'})
+                self.assertTrue(any(item['archived'] for item in first['items']))
+                self.assertTrue(any(item['title'] == 'Native title' for item in first['items']))
+                self.assertEqual(c.execute(dict(args, source='chatgpt'))['total'], 2)
+                self.assertEqual(c.execute(dict(args, source='gemini'))['total'], 1)
+                self.assertEqual(c.execute(dict(args, source='codex-share'))['total'], 1)
+                self.assertEqual(c.execute(dict(args, source='codex', workspace='alpha'))['items'][0]['conversation_id'], 'codex:6v:' + ids[0])
+                shares = c.execute(dict(args, source='chatgpt', limit=1))
+                self.assertNotIn('body must not appear', json.dumps(shares))
+                second = c.execute(dict(args, source='chatgpt', after=[1767225601123, 'share:6v:' + '1' * 64]))
+                self.assertEqual([item['conversation_id'] for item in second['items']], ['share:6v:' + '0' * 64])
+                self.assertEqual(c.execute(dict(args, source='chatgpt', sort_direction='asc'))['items'][0]['source_type'], 'chatgpt')
+
     def test_gemini_import_read_list_and_export(self):
         from test_gemini import snapshot
         url = "https://gemini.google.com/share/abc123"

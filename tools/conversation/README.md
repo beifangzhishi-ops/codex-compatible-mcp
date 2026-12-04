@@ -3,6 +3,8 @@
 The single deferred tool **ccm-extra.conversation** handles public ChatGPT shares, including cloud Work conversations, Gemini public shares, Codex sharing links, and local Codex threads. The three parsers are `share.py` (Chat/Work HTML), `gemini.py` (Gemini public Share RPC), and `codex.py` (Codex JSON share turns and native local JSONL sessions). No browser automation or BMG is used for importing.
 
 - Import a public share with action `import`, `share_url`, and optional `environment_id` and `branch`. The selected Worker fetches and validates the source, then atomically persists original data and normalized records under ignored `.state/conversations/`. A successful import returns `conversation_id`.
+- Discover histories with `thread/list`. `source` defaults to `all`, or select `ccm`, `codex` (local, including archived), `codex-share`, `chatgpt`, or `gemini`. Omit `environment_id` to include all connected Workers and Controller threads; use `workspace` to match a CCM workspace name/root/handle or local Codex cwd (case-insensitive substring). Unassociated shares are excluded by a workspace filter. Results contain metadata only, ordered newest activity first (`sort_direction=asc` reverses); `limit` defaults to 20, maximum 50. Continue with `next_cursor` and the same filters/order. Unavailable Worker sources or malformed records are reported separately. Public shares are only the already-imported local snapshots, ordered by import time, not the cloud conversation list. Local Codex list uses native session headers, optional session index titles, and rollout modification times; CCM list uses compact call summaries and recorded execution routes.
+- A CCM entry returns `ccm_thread_id` (target history), and other entries return `conversation_id` and `environment_id`. Read any target with the corresponding ID while reusing the calling `thread_id`; reading does not change its workspace. CCM history is stored on the Controller, not a Worker.
 - Read the saved snapshot offline using `thread/read`, `thread/turns/list`, or `thread/items/list` with the returned ID and the same Worker. Lists support `cursor`, `limit`, `sort_direction`, and items support `turn_id` and `mode`. Re-importing refreshes the snapshot; old cursors are rejected.
 - For local Codex, supply `conversation_id` as the session UUID or the official `codex://threads/<uuid>` deep link, plus the owning Worker environment. The deep link is interpreted as a read-only local session reference: CCM does not invoke or open the Codex app. The configured `codex.home` (default `~/.codex`) restricts lookups to native Codex session and archived-session files. `codex://threads/new` is not a stored session; unrelated/decorated links are rejected.
 - Export an imported or local thread with `action=export` and `format=md/json`, `mode=text/full`. Export output is stored under ignored `.cache/conversation/`. It can subsequently be published using `ccm-extra.publish`.
@@ -21,8 +23,11 @@ Example inputs:
 
 ```json
 {"action":"import","share_url":"https://chatgpt.com/share/EXAMPLE"}
+{"action":"thread/list","source":"all","limit":20}
+{"action":"thread/list","source":"ccm","workspace":"codex-compatible-mcp"}
+{"action":"thread/items/list","ccm_thread_id":"<target CCM UUID>","thread_id":"<calling CCM UUID>","limit":5}
 {"action":"thread/read","conversation_id":"share:worker-id:<hash>","environment_id":"worker-id"}
 {"action":"thread/turns/list","conversation_id":"share:worker-id:<hash>","environment_id":"worker-id","limit":20}
-{"action":"thread/items/list","thread_id":"01a1ad26-84a2-7b91-87bc-32b31a875889","environment_id":"DESKTOP-KFL6V1F","mode":"full","limit":5}
+{"action":"thread/items/list","conversation_id":"01a1ad26-84a2-7b91-87bc-32b31a875889","environment_id":"DESKTOP-KFL6V1F","mode":"full","limit":5}
 {"action":"thread/read","conversation_id":"codex://threads/01a1ad26-84a2-7b91-87bc-32b31a875889","environment_id":"DESKTOP-KFL6V1F"}
 ```

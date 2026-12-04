@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { listConversationCatalog } from '../controller/thread-catalog.mjs';
 import { withWorkspacePermissions, withTransferPermissions } from './permission-context.mjs';
 import path from 'node:path';
 import { TRANSFER_CHUNK_BYTES } from '../runtime/filesystem/transfer-worker.mjs';
@@ -354,10 +355,12 @@ export function registerSpecializedTools(registry, runtime) {
     supportsParallel: true,
     description: [
       "Read ChatGPT shared conversation links (聊天分享链接、共享对话), Gemini shares, Codex shares and local Codex thread history. No workspace entry needed. Import https://chatgpt.com/share/..., https://chatgpt.com/s/cx_..., https://share.gemini.google/..., https://gemini.google.com/share/... or https://g.co/gemini/share/..., then use conversation_id for thread/read, list or export. Re-import only to refresh.",
-      "Read CCM tool history with ccm_thread_id. Local Codex sessions accept bare UUID or codex://threads/<uuid> via conversation_id; environment_id chooses the owning Worker. Serialized ChatGPT shares may redact tool outputs: check redacted_tool_result_count. Lists are paginated, exports support Markdown/JSON. Do not use web search, browsing or BMG to retrieve shares; unavailable upstream content cannot be reconstructed.",
+      "Discover saved histories with thread/list (source=all/ccm/codex/codex-share/chatgpt/gemini); newest activity first, all connected Workers unless filtered. Read CCM with ccm_thread_id, other histories with conversation_id and owning environment_id. Local Codex accepts UUID or codex://threads/<uuid>. ChatGPT shares may redact tool outputs: check redacted_tool_result_count. Lists paginate, exports support Markdown/JSON. Do not use web search, browsing or BMG to retrieve shares.",
     ].join('\n\n'),
     inputSchema: {
-      action: z.enum(['import', 'thread/read', 'thread/turns/list', 'thread/items/list', 'export']),
+      action: z.enum(['import', 'thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list', 'export']),
+      source: z.enum(['all', 'ccm', 'codex', 'codex-share', 'chatgpt', 'gemini']).optional().describe('thread/list source (default all); codex means local sessions, codex-share means imported shares.'),
+      workspace: z.string().min(1).optional().describe('thread/list: case-insensitive workspace name, root, handle or local Codex cwd substring.'),
       share_url: z.string().url().optional().describe('Public ChatGPT, Gemini or Codex share URL, required for import.'),
       proxy: z.string().url().optional().describe('Optional HTTP(S) proxy for importing a public shared conversation.'),
       conversation_id: z.string().min(1).optional().describe('Opaque conversation ID returned by import/read; also accepts a local Codex UUID or codex://threads/<uuid> deep link for direct reads.'),
@@ -374,6 +377,11 @@ export function registerSpecializedTools(registry, runtime) {
     },
     handler: async (args) => {
       try {
+        if (args.action === 'thread/list') {
+          if (args.ccm_thread_id || args.conversation_id || args.share_url) throw new Error('thread/list discovers histories without a target ID or share URL.');
+          const value = await listConversationCatalog(runtime, args);
+          return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+        }
         if (args.ccm_thread_id) {
           if (args.action === 'import' || args.conversation_id || args.share_url) throw new Error('Select one history source.');
           const { ccm_thread_id: id } = args;

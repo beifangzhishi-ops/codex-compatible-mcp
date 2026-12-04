@@ -204,6 +204,17 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     assert.equal(history.structuredContent.ccm_thread_id, threadId);
     assert.equal(history.structuredContent.events[0].arguments.cmd, 'Write-Output AUTO_CONTEXT_OK');
     assert.match(history.structuredContent.events[1].result.structuredContent.output, /AUTO_CONTEXT_OK/);
+    const catalog = await client.callTool({ name: 'conversation', arguments: {
+      action: 'thread/list', source: 'ccm', limit: 50,
+    } });
+    assert.equal(catalog.isError, undefined, JSON.stringify(catalog));
+    assert.ok(catalog.structuredContent.items.some(item => item.ccm_thread_id === threadId && item.tool_call_count === 1));
+    assert.notEqual(catalog.structuredContent.thread_id, threadId);
+    const crossHistory = await client.callTool({ name: 'conversation', arguments: {
+      thread_id: catalog.structuredContent.thread_id, ccm_thread_id: threadId, action: 'thread/items/list', limit: 2,
+    } });
+    assert.equal(crossHistory.structuredContent.thread_id, catalog.structuredContent.thread_id);
+    assert.equal(crossHistory.structuredContent.ccm_thread_id, threadId);
 
     await fs.writeFile(path.join(workspaceRoot, 'transfer-source.txt'), 'MCP transfer');
     const transfer = await client.callTool({

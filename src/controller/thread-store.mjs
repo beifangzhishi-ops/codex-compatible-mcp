@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { writeJsonAtomicSync } from './json-state.mjs';
+import { ThreadCatalog } from './thread-catalog.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const scope = new AsyncLocalStorage();
@@ -28,6 +29,7 @@ export class ThreadStore {
     this.events = new Map();
     this.references = new Map();
     this.pendingContexts = new Map();
+    this.catalog = new ThreadCatalog(stateDir);
     if (stateDir) {
       fs.mkdirSync(stateDir, { recursive: true });
       for (const id of fs.readdirSync(stateDir)) {
@@ -53,6 +55,7 @@ export class ThreadStore {
     const meta = { thread_id: id, created_at: now, updated_at: now, default_handle: null, projectless: {}, references: [] };
     this.#save(meta);
     this.threads.set(id, meta);
+    this.catalog.created(meta);
     return id;
   }
 
@@ -93,13 +96,15 @@ export class ThreadStore {
   append(id, event) {
     const meta = this.get(id);
     const record = { timestamp: new Date().toISOString(), ...event };
+    const line = JSON.stringify(record) + '\n';
     if (this.stateDir) {
-      fs.appendFileSync(path.join(this.stateDir, id, 'events.jsonl'), JSON.stringify(record) + '\n', { encoding: 'utf8', mode: 0o600 });
+      fs.appendFileSync(path.join(this.stateDir, id, 'events.jsonl'), line, { encoding: 'utf8', mode: 0o600 });
     } else {
       if (!this.events.has(id)) this.events.set(id, []);
       this.events.get(id).push(record);
     }
     meta.updated_at = record.timestamp;
+    this.catalog.appended(id, record, Buffer.byteLength(line));
     // Last activity is recoverable from the log; no per-call metadata rewrite.
     return record;
   }
