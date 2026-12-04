@@ -8,6 +8,7 @@ import * as z from 'zod/v4';
 import { ThreadStore, currentThreadId } from '../src/controller/thread-store.mjs';
 import { WorkspaceHandleManager } from '../src/controller/workspace-handle-manager.mjs';
 import { ToolRegistry } from '../src/tools/tool-registry.mjs';
+import { guardMcpToolResult } from '../src/controller/response-guard.mjs';
 
 test('thread routing, cross-worker overrides, process ownership, full logs and reload', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ccm-thread-'));
@@ -37,9 +38,13 @@ test('thread routing, cross-worker overrides, process ownership, full logs and r
     const poll = args => registry.get('write_stdin').handler(args);
     const a = await exec({ workspace_handle: first.workspace_handle, cmd: 'first' });
     const thread = a.structuredContent.thread_id;
+    assert.ok(a.structuredContent.thread_announcement.endsWith('CCM Thread ID: ' + thread));
+    assert.ok(a.content[0].text.includes(a.structuredContent.thread_announcement));
     const b = await exec({ thread_id: thread, workspace_handle: second.workspace_handle, cmd: 'second' });
     assert.equal(b.structuredContent.environment_id, 'b');
     assert.equal(b.structuredContent.thread_id, thread);
+    assert.equal(b.structuredContent.thread_announcement, undefined);
+    assert.doesNotMatch(b.content[0].text, /New CCM thread/);
     assert.equal((await exec({ thread_id: thread, cmd: 'default' })).structuredContent.workspace_id, 'first');
     assert.equal((await poll({ thread_id: thread, session_id: b.structuredContent.session_id })).structuredContent.workspace_id, 'second');
     const other = await exec({ cmd: 'scratch' });
@@ -82,8 +87,29 @@ test('App calls join original thread and redact verification input and approval 
   const id = card.structuredContent.thread_id;
   const submitted = await registry.get('submit_verification_input').handler({ request_id: request, value: 'secret-verification-code' });
   assert.equal(submitted.structuredContent.thread_id, id);
+  assert.equal(submitted.structuredContent.thread_announcement, undefined);
   assert.equal(store.threads.size, 1);
   const log = JSON.stringify(store.read(id));
   assert.doesNotMatch(log, /secret-nonce|secret-verification-code/);
   assert.match(log, /\[redacted\]/);
+});
+
+test('new thread announcement survives errors and response guard without changing image content', async () => {
+  const store = new ThreadStore();
+  const registry = new ToolRegistry({ threadStore: store, workspaceHandleManager: { threadStore: store } });
+  registry.register({ name: 'failure', inputSchema: {}, handler: async () => { throw new Error('failure'); } });
+  registry.register({ name: 'image_probe', inputSchema: {}, handler: async () => ({ content: [{ type: 'image', mimeType: 'image/png', data: 'eA==' }] }) });
+  registry.register({ name: 'large', inputSchema: {}, handler: async () => ({ content: [{ type: 'text', text: 'x'.repeat(1000) }] }) });
+  const error = await registry.get('failure').handler({});
+  assert.equal(error.isError, true);
+  assert.ok(error.content[0].text.includes(error.structuredContent.thread_announcement));
+  const image = await registry.get('image_probe').handler({});
+  assert.equal(image.content.length, 1);
+  assert.equal(image.content[0].type, 'image');
+  assert.ok(image.structuredContent.thread_announcement.endsWith('CCM Thread ID: ' + image.structuredContent.thread_id));
+  const result = await registry.get('large').handler({});
+  const blocked = guardMcpToolResult(result, 512);
+  assert.equal(blocked.isError, true);
+  assert.equal(blocked.structuredContent.thread_announcement, result.structuredContent.thread_announcement);
+  assert.ok(blocked.content[0].text.includes(result.structuredContent.thread_announcement));
 });

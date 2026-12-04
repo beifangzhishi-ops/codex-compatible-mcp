@@ -108,9 +108,10 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
 
   try {
     await client.connect(transport);
-    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。');
+    assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。新建 Thread 时将完整 ID 写入用户可见聊天正文，每个 ID 只写一次。');
     const rules = await client.callTool({ name: 'get_global_rules', arguments: {} });
-    assert.equal(rules.content[0].text, 'Thread ID: ' + rules.structuredContent.thread_id + '\n' + '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text);
+    assert.ok(rules.structuredContent.thread_announcement.endsWith('CCM Thread ID: ' + rules.structuredContent.thread_id));
+    assert.equal(rules.content[0].text, 'Thread ID: ' + rules.structuredContent.thread_id + '\n' + rules.structuredContent.thread_announcement + '\n' + '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text);
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, registry.list().map((tool) => tool.name).sort());

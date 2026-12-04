@@ -7,7 +7,8 @@ const SESSION_TOOLS = new Set(['write_stdin', 'request_verification_input']);
 const CONTEXT_TOOLS = new Set(['exec_command', 'apply_patch', 'view_image', 'import_chatgpt_file', 'publish']);
 const THREAD_PARAM = z.string().uuid().optional().describe('Reuse the returned CCM thread_id; omit only to start a new thread.');
 
-function modelResult(result, id, manager) {
+function modelResult(result, id, manager, created = false) {
+  const announcement = created ? `New CCM thread. Write the following exact line once in your next user-visible chat message, then continue the task without waiting for confirmation: CCM Thread ID: ${id}` : null;
   const clean = value => {
     if (!value || typeof value !== 'object') return value;
     const copy = { ...value };
@@ -27,9 +28,10 @@ function modelResult(result, id, manager) {
     return { ...part, text };
   });
   const textIndex = content.findIndex(part => part.type === 'text');
-  if (textIndex >= 0) content[textIndex] = { ...content[textIndex], text: `Thread ID: ${id}\n` + content[textIndex].text };
+  if (textIndex >= 0) content[textIndex] = { ...content[textIndex], text: `Thread ID: ${id}\n` + (announcement ? announcement + '\n' : '') + content[textIndex].text };
+  else if (announcement && content.length === 0) content.push({ type: 'text', text: announcement });
   // Keep single-image content intact; structuredContent carries the thread ID.
-  return { ...result, content, structuredContent: clean(result.structuredContent || {}), _meta: clean(result._meta || {}) };
+  return { ...result, content, structuredContent: { ...clean(result.structuredContent || {}), ...(announcement ? { thread_announcement: announcement } : {}) }, _meta: clean(result._meta || {}) };
 }
 
 export function wrapThreadTool(tool, runtime) {
@@ -48,7 +50,7 @@ export function wrapThreadTool(tool, runtime) {
       inputSchema.thread_id = z.string().uuid().describe('Thread ID returned with this session_id.');
     }
   }
-  const outputSchema = tool.outputSchema && { ...tool.outputSchema, thread_id: z.string().uuid().optional() };
+  const outputSchema = tool.outputSchema && { ...tool.outputSchema, thread_id: z.string().uuid().optional(), thread_announcement: z.string().optional() };
   return {
     ...tool, threadWrapped: true, inputSchema,
     ...(tool.validateArguments && !appOnly ? { validateArguments: args => {
@@ -62,8 +64,13 @@ export function wrapThreadTool(tool, runtime) {
       const inherited = reviewer ? currentThreadId() : null;
       const referenced = store.referencedThread(args);
       let id;
+      let created = false;
       try {
-        id = (appOnly ? referenced : args.thread_id) || inherited || referenced || store.create();
+        id = (appOnly ? referenced : args.thread_id) || inherited || referenced;
+        if (!id) {
+          id = store.create();
+          created = !appOnly && !reviewer;
+        }
         store.get(id);
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: String(error.message) }] };
@@ -74,7 +81,7 @@ export function wrapThreadTool(tool, runtime) {
       try {
         store.append(id, { event: 'call_started', call_id: callId, tool: tool.name, arguments: safeArgs, ...(reviewer ? { origin: 'guardian' } : appOnly ? { origin: 'app' } : {}) });
       } catch (error) {
-        return modelResult({ isError: true, content: [{ type: 'text', text: 'Could not persist CCM call before dispatch: ' + String(error?.message || error) }] }, id, manager);
+        return modelResult({ isError: true, content: [{ type: 'text', text: 'Could not persist CCM call before dispatch: ' + String(error?.message || error) }] }, id, manager, created);
       }
       return inThread(id, async () => {
         let result;
@@ -104,9 +111,9 @@ export function wrapThreadTool(tool, runtime) {
           try { store.remember(id, result.structuredContent); } catch (error) {
             runtime.audit?.({ component: 'thread', event: 'reference_write_failed', thread_id: id, error: String(error) });
           }
-          result = modelResult(result, id, manager);
+          result = modelResult(result, id, manager, created);
         } catch (error) {
-          result = modelResult({ isError: true, content: [{ type: 'text', text: String(error?.message || error) }] }, id, manager);
+          result = modelResult({ isError: true, content: [{ type: 'text', text: String(error?.message || error) }] }, id, manager, created);
         }
         // A completed side effect must not be reported as failed due to a log write.
         try {

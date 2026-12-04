@@ -60,13 +60,14 @@ export function guardMcpToolResult(
   }
 
   const threadId = result?.structuredContent?.thread_id;
+  const announcement = result?.structuredContent?.thread_announcement;
   return {
     content: [{
       type: 'text',
-      text: (threadId ? 'Thread ID: ' + threadId + '\n' : '') + 'CCM blocked oversized tool result (' + bytes + ' > ' +
+      text: (threadId ? 'Thread ID: ' + threadId + '\n' : '') + (announcement ? announcement + '\n' : '') + 'CCM blocked oversized tool result (' + bytes + ' > ' +
         effectiveMax + ' bytes). Reduce output or use a smaller file.',
     }],
     isError: true,
-    ...(threadId ? { structuredContent: { thread_id: threadId } } : {}),
+    ...(threadId ? { structuredContent: { thread_id: threadId, ...(announcement ? { thread_announcement: announcement } : {}) } } : {}),
   };
 }

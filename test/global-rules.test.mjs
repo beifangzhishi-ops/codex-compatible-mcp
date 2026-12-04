@@ -9,7 +9,7 @@ import { GlobalRules } from '../src/controller/global-rules.mjs';
 import { createHttpController } from '../src/controller/mcp-http-server.mjs';
 import { createToolRegistry } from '../src/tools/index.mjs';
 
-const ENTRY = 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。';
+const ENTRY = 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。新建 Thread 时将完整 ID 写入用户可见聊天正文，每个 ID 只写一次。';
 const PREFIX = '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n';
 
 test('global rules persist, reject stale or invalid saves and preserve empty rules', async () => {
