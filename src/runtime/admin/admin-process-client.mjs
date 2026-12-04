@@ -19,7 +19,7 @@ export class AdministratorProcessClient {
     this.connect = connect;
   }
 
-  startProcess({ file, args, cwd, env, onData, onExit }) {
+  startProcess({ file, args, cwd, env, tty = false, onData, onExit }) {
     let key;
     try {
       key = fs.readFileSync(this.keyFile, 'utf8').trim();
@@ -40,6 +40,7 @@ export class AdministratorProcessClient {
     socket.setNoDelay?.(true);
     let started = false;
     let completed = false;
+    let pendingInterrupt = false;
     const pendingInput = [];
     const finish = (exitCode, detail) => {
       if (completed) return;
@@ -49,7 +50,7 @@ export class AdministratorProcessClient {
       socket.end();
     };
     socket.once('connect', () => sendFrame(socket, {
-      type: 'start', key, file, args, cwd,
+      type: 'start', key, file, args, cwd, tty,
       // Never forward Controller/Worker bootstrap credentials into an elevated command.
       env: Object.fromEntries(Object.entries(env).filter(([name]) => !/^CCM_/i.test(name))),
     }));
@@ -58,6 +59,7 @@ export class AdministratorProcessClient {
         started = true;
         for (const chars of pendingInput) sendFrame(socket, { type: 'input', data: chars });
         pendingInput.length = 0;
+        if (pendingInterrupt) sendFrame(socket, { type: 'kill' });
       } else if (frame?.type === 'output' && typeof frame.data === 'string') {
         onData(Buffer.from(frame.data, 'base64'));
       } else if (frame?.type === 'exit') {
@@ -71,8 +73,9 @@ export class AdministratorProcessClient {
 
     return {
       sandboxed: false,
-      get stdinWritable() { return !completed && socket.writable; },
+      get stdinWritable() { return tty && !completed && socket.writable; },
       write(chars) {
+        if (!tty) throw new Error('stdin is closed for this session; rerun exec_command with tty=true to keep stdin open');
         if (completed) throw new Error('Administrator command already exited.');
         const data = Buffer.from(chars, 'utf8').toString('base64');
         if (started) sendFrame(socket, { type: 'input', data });
@@ -82,6 +85,11 @@ export class AdministratorProcessClient {
         if (completed) return;
         if (started) sendFrame(socket, { type: 'kill' });
         socket.end();
+      },
+      interrupt() {
+        if (completed) return;
+        if (started) sendFrame(socket, { type: 'kill' });
+        else pendingInterrupt = true;
       },
     };
   }

@@ -46,7 +46,7 @@ export function createAdministratorServer({
         if (active.size >= 64) return fail('Administrator agent process limit reached.');
         if (typeof frame.file !== 'string' || !frame.file ||
             !Array.isArray(frame.args) || !frame.args.every((arg) => typeof arg === 'string') ||
-            typeof frame.cwd !== 'string' || !frame.cwd ||
+            typeof frame.cwd !== 'string' || !frame.cwd || typeof frame.tty !== 'boolean' ||
             !frame.env || Array.isArray(frame.env) || typeof frame.env !== 'object' ||
             !Object.entries(frame.env).every(([name, value]) =>
               typeof value === 'string' && !/^CCM_/i.test(name))) {
@@ -56,7 +56,7 @@ export function createAdministratorServer({
         try {
           child = spawnProcess(frame.file, frame.args, {
             cwd: frame.cwd, env: frame.env,
-            stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+            stdio: [frame.tty ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true,
           });
         } catch (error) {
           return fail(String(error.message));

@@ -24,6 +24,7 @@ function fixture() {
       environment_id: 'fixture-worker',
       workspace_id: 'fixture-project',
       workspace_handle: HANDLE,
+      tty: true,
     } : null,
     writeVerificationInput: async (args) => {
       calls.push(args);
@@ -85,6 +86,13 @@ test('uncertain delivery cannot be retried automatically or expose input in erro
   assert.equal(JSON.stringify(result).includes(EXAMPLE), false);
   await manager.submit(request.request_id, EXAMPLE);
   assert.equal(count, 1);
+});
+
+test('verification cards require a PTY session', () => {
+  const { manager, processManager } = fixture();
+  const metadata = processManager.sessionMetadata(SESSION_ID);
+  processManager.sessionMetadata = () => ({ ...metadata, tty: false });
+  assert.throws(() => manager.create({ workspaceHandle: HANDLE, sessionId: SESSION_ID }), /stdin is closed.*tty=true/);
 });
 
 test('Worker echo is masked in both the immediate input and subsequent model poll', async () => {

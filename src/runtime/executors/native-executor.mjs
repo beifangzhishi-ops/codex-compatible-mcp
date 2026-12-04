@@ -63,6 +63,9 @@ function wirePipeChild(child, onData, onExit) {
     kill() {
       killChildProcessTree(child);
     },
+    interrupt() {
+      killChildProcessTree(child);
+    },
     get stdinWritable() {
       return Boolean(child.stdin?.writable);
     },
@@ -128,7 +131,7 @@ export class NativeEnvironmentExecutor {
         file: tty ? this.ptyProxyPath : invocation.file,
         args: tty ? ['--cwd', cwd, '--cols', '120', '--rows', '30', '--',
           invocation.file, ...invocation.args] : invocation.args,
-        cwd, env: childEnv, onData, onExit,
+        cwd, env: childEnv, tty: Boolean(tty), onData, onExit,
       });
     }
     const invocation = this.sandboxBackend.buildInvocation({
@@ -180,7 +183,7 @@ export class NativeEnvironmentExecutor {
     const child = this.spawnProcess(invocation.file, invocation.args, {
       cwd,
       windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: childEnv,
     });
 

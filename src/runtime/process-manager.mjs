@@ -177,10 +177,17 @@ export class ProcessManager {
 
     const chars = args.chars ?? '';
     if (chars) {
-      if (!record.child.stdinWritable) {
+      if (!record.tty) {
+        if (chars === '\x03') {
+          record.child.interrupt();
+        } else {
+          throw new Error('stdin is closed for this session; rerun exec_command with tty=true to keep stdin open');
+        }
+      } else if (!record.child.stdinWritable) {
         throw new Error('Process stdin is not writable.');
+      } else {
+        record.child.write(chars);
       }
-      record.child.write(chars);
     }
 
     const yieldTime = clampWriteYield(args.yield_time_ms, chars.length === 0);

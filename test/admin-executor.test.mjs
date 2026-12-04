@@ -24,6 +24,7 @@ test('Windows administrator mode uses local agent, not the Worker sandbox backen
   assert.equal(result.sandboxed, false);
   assert.equal(captured.file, 'powershell.exe');
   assert.equal(captured.cwd, 'C:\\project');
+  assert.equal(captured.tty, false);
   assert.equal(captured.args.at(-1), 'Write-Output hello');
   assert.equal(typeof captured.env, 'object');
 });

@@ -46,6 +46,7 @@ function createHarness({ workerEnvPath = exampleConfig, commandEnvironment = (en
     fileExists: () => true,
     spawnProcess(file, args, options) {
       const child = fakeChild();
+      if (options.stdio[0] === 'ignore') child.stdin = null;
       spawned.push({ file, args, options, child });
       return child;
     },
@@ -82,6 +83,18 @@ test('native executor applies proxy/direct mode to each newly spawned process', 
   harness.start(true);
   assert.equal(harness.spawned[2].options.env.HTTPS_PROXY, 'http://127.0.0.1:7890');
   assert.equal(harness.spawned[2].file, 'ccm-pty-proxy.exe');
+});
+
+test('non-PTY stdin uses the null device and PTY stdin stays writable', () => {
+  const harness = createHarness();
+  const plain = harness.start(false);
+  assert.deepEqual(harness.spawned[0].options.stdio, ['ignore', 'pipe', 'pipe']);
+  assert.equal(plain.stdinWritable, false);
+  const tty = harness.start(true);
+  assert.deepEqual(harness.spawned[1].options.stdio, ['pipe', 'pipe', 'pipe']);
+  assert.equal(tty.stdinWritable, true);
+  tty.write('input');
+  assert.deepEqual(harness.spawned[1].child.stdinWrites, ['input']);
 });
 
 test('native executor reads machine-local CURL_CA_BUNDLE for each pipe and PTY child', (t) => {

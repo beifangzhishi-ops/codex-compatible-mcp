@@ -176,6 +176,25 @@ test('long commands yield an integer session id and resume with write_stdin', as
   }
 });
 
+test('non-PTY sessions reject text writes, allow polls and Ctrl+C interrupts', async () => {
+  const runtime = runtimeFor('full-access');
+  try {
+    const first = await runtime.processManager.execCommand({
+      cmd: 'Write-Output READY; Start-Sleep -Seconds 30', yield_time_ms: 250,
+    });
+    assert.equal(typeof first.session_id, 'number');
+    await assert.rejects(runtime.processManager.writeStdin({
+      session_id: first.session_id, chars: 'not input',
+    }), /stdin is closed.*tty=true/);
+    const poll = await runtime.processManager.writeStdin({ session_id: first.session_id, chars: '', yield_time_ms: 250 });
+    assert.equal(poll.session_id, first.session_id);
+    const stopped = await runtime.processManager.writeStdin({ session_id: first.session_id, chars: '\x03', yield_time_ms: 5000 });
+    assert.equal(stopped.session_id, undefined);
+  } finally {
+    runtime.close();
+  }
+});
+
 test('exited yielded sessions retain final output briefly and then expire', async () => {
   const manager = fakeProcessManager(80);
   try {

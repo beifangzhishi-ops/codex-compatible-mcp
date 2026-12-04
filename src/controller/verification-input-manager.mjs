@@ -47,6 +47,9 @@ export class VerificationInputManager {
         !this.processManager.isSessionLive(sessionId, workspaceHandle)) {
       throw new Error('No live CCM process session belongs to this workspace_handle and session_id.');
     }
+    if (!session.tty) {
+      throw new Error('stdin is closed for this session; rerun exec_command with tty=true to keep stdin open');
+    }
     const request = {
       id: randomUUID(),
       sessionId,

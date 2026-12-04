@@ -22,18 +22,21 @@ test('local administrator agent authenticates, streams output, accepts stdin, an
     });
     endpoint = { host: ADMIN_LOOPBACK_HOST, port: server.address().port };
     const client = new AdministratorProcessClient({ keyFile, endpoint });
-    const run = (contents, tokenFile = keyFile) => new Promise((resolve, reject) => {
+    const run = (contents, tokenFile = keyFile, tty = true) => new Promise((resolve, reject) => {
       let output = '';
       const timer = setTimeout(() => reject(new Error('administrator IPC test timed out')), 10_000);
       const child = new AdministratorProcessClient({ keyFile: tokenFile, endpoint }).startProcess({
         file: process.execPath,
         args: ['-e', contents],
         cwd: root,
+        tty,
         env: { ...process.env, CCM_AGENT_SECRET_PROBE: 'must-not-leak', ADMIN_AGENT_PROBE: 'present' },
         onData: (chunk) => { output += String(chunk); },
         onExit: (code) => { clearTimeout(timer); resolve({ code, output }); },
       });
-      child.write('from-stdin\n');
+      assert.equal(child.stdinWritable, tty);
+      if (tty) child.write('from-stdin\n');
+      else assert.throws(() => child.write('from-stdin\n'), /stdin is closed/);
     });
     const success = await run(`
       process.stdin.once('data', (chunk) => {
@@ -46,6 +49,30 @@ test('local administrator agent authenticates, streams output, accepts stdin, an
     assert.match(success.output, /stdout:from-stdin/);
     assert.match(success.output, /stderr:present\/undefined/);
     assert.doesNotMatch(success.output, /must-not-leak/);
+
+    const plain = await run(`
+      process.stdin.on('end', () => console.log('stdin EOF'));
+      process.stdin.resume();
+    `, keyFile, false);
+    assert.equal(plain.code, 0, plain.output);
+    assert.match(plain.output, /stdin EOF/);
+
+    const interrupted = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('administrator interrupt timed out')), 10_000);
+      let output = '';
+      const child = client.startProcess({
+        file: process.execPath, args: ['-e', 'console.log("ready"); setInterval(() => {}, 1000)'],
+        cwd: root, env: process.env, tty: false,
+        onData(chunk) {
+          output += String(chunk);
+          if (output.includes('ready')) child.interrupt();
+        },
+        onExit(code) { clearTimeout(timer); resolve({ code, output }); },
+      });
+    });
+    assert.match(interrupted.output, /ready/);
+    assert.notEqual(interrupted.code, 0);
+    assert.doesNotMatch(interrupted.output, /connection closed before process exit/);
 
     const wrongKeyFile = path.join(root, 'wrong.key');
     fs.writeFileSync(wrongKeyFile, crypto.randomBytes(32).toString('hex'));

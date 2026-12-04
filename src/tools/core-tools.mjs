@@ -255,7 +255,7 @@ export function registerCoreTools(registry, runtime) {
     },
     tags: ['verification', 'input', 'ui', 'session'],
     description: [
-      "Show a verification card only for a live process waiting for a code; pass its workspace_handle and session_id. Never ask for the code in chat or put it in exec_command/write_stdin.",
+      "Show a verification card only for a live tty=true process waiting for a code; pass its workspace_handle and session_id. Never ask for the code in chat or put it in exec_command/write_stdin.",
       "The App submits the code directly. Wait for its automatic code-free follow-up; on that follow-up, assume the code has been submitted and continue the task. Do NOT inspect or request the code, check card/status, or poll specifically to verify entry. Show another card only after an explicit invalid-code result from ordinary task execution.",
     ].join('\n\n'),
     inputSchema: {
@@ -374,7 +374,7 @@ export function registerCoreTools(registry, runtime) {
       workspace_handle: z.string().uuid().optional().describe('Existing workspace execution handle (UUID). If user/project instructions supply one for the intended workspace, reuse it directly. If omitted, CCM creates a projectless workspace, not a registered-project entry.'),
       environment_id: z.string().optional().describe('Worker for automatic projectless creation without a handle; defaults to primary. Do not combine with workspace_handle.'),
       workdir: z.string().optional().describe('Relative subdirectory inside the selected context root. Defaults to the context root.'),
-      tty: z.boolean().optional().describe('True allocates a PTY; false or omitted uses plain pipes.'),
+      tty: z.boolean().optional().describe('True allocates a PTY with interactive stdin; false or omitted uses output pipes and closed stdin.'),
       yield_time_ms: z.number().int().max(30_000).nonnegative().optional().describe('Wait before the initial command call yields output or a session. Defaults to 2000 ms. Values above 5000 ms are clamped to 5000 ms; long-running commands continue in a session and should be resumed with write_stdin.'),
       max_output_tokens: z.number().int().positive().optional().describe('Output token budget. Defaults to 10000 tokens.'),
       shell: z.string().optional().describe("Shell binary to launch. Defaults to the environment's default shell."),
@@ -522,7 +522,7 @@ export function registerCoreTools(registry, runtime) {
 
     tags: ['process', 'terminal', 'session', 'stdin'],
     description: [
-      'Writes characters to an existing unified exec session and returns recent output.',
+      'Polls an existing unified exec session or writes characters to a tty=true session. Non-PTY sessions have closed stdin; Ctrl+C interrupts them.',
       'workspace_handle is required and must match the context that created session_id. Copy both values from the exec_command result; CCM rejects cross-workspace session continuation before contacting the Worker. Empty chars polls are read-only; a Host tool failure is not proof the process stopped or a poll succeeded.',
     ].join(' '),
     inputSchema: {

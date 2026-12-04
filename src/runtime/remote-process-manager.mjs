@@ -318,6 +318,7 @@ export class RemoteProcessManager {
       operation_id: session.operationId || null,
       environment_id: session.environmentId,
       workspace_handle: session.workspaceHandle,
+      tty: session.tty,
       ...(session.workspace || {}),
     };
   }
@@ -974,6 +975,9 @@ export class RemoteProcessManager {
     if (!session || session.workspaceHandle !== workspace_handle) {
       throw new Error('Unknown or mismatched live CCM process session.');
     }
+    if (!session.tty) {
+      throw new Error('stdin is closed for this session; rerun exec_command with tty=true to keep stdin open');
+    }
     // Nothing is written to the audit log, disk, or model tool result.
     // Keep an in-memory echo mask briefly in case the PTY repeats the code
     // in a subsequent output chunk.
@@ -992,7 +996,7 @@ export class RemoteProcessManager {
     const result = await this.writeStdin({
       session_id,
       workspace_handle,
-      chars: value + (session.tty ? '\r' : '\n'),
+      chars: value + '\r',
       yield_time_ms: 250,
       max_output_tokens: 1200,
     });
