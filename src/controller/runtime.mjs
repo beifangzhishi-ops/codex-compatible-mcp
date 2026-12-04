@@ -118,7 +118,7 @@ export function createControllerRuntime(options = {}) {
   });
   const fileDownloadOrigin = options.fileDownloadOrigin || (() => {
     const values = readCcmSection('controller').env;
-    return new URL(requireHttpsIdentity('CCM_RESOURCE', values.CCM_RESOURCE, '/ccm/mcp')).origin;
+    return requireHttpsIdentity('CCM_PUBLISH_ORIGIN', values.CCM_PUBLISH_ORIGIN, '');
   });
   const planManager = options.planManager || new PlanManager({
     stateDir: options.planStateDir || path.join(installRoot, '.state', 'plans'),

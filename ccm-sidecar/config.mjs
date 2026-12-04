@@ -5,7 +5,7 @@ import { readCcmSection } from '../src/runtime/ccm-config.mjs';
 export const SIDECAR_HOST = '127.0.0.1';
 export const SIDECAR_PORT = 18208;
 export const UPSTREAM_URL = 'http://127.0.0.1:18209/ccm';
-export const FORBIDDEN_PORTS = new Set([8317, 8765, 8766, 8767, 12306, 18209, 18301]);
+export const FORBIDDEN_PORTS = new Set([8317, 8765, 8766, 8767, 12306, 18209, 18211, 18212, 18301]);
 
 function resolveFromRoot(rootDir, value) {
   return path.isAbsolute(value) ? value : path.resolve(rootDir, value);

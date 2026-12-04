@@ -1260,7 +1260,7 @@ async function handleProtectedMcp(request, response, runtime, url) {
 
 async function handleRequest(request, response, runtime) {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
-  if (runtime.trustCloudflare && !(AUTHORIZATION_DISCOVERY_PATHS.has(url.pathname) || RESOURCE_DISCOVERY_PATHS.has(url.pathname) || [AUTHORIZATION_PATH,CONSENT_PATH,REGISTER_PATH,TOKEN_PATH,REVOKE_PATH,MCP_PATH,CCM_ICON_ROUTE].includes(url.pathname) || DOWNLOAD_ROUTE.test(url.pathname))) {
+  if (runtime.trustCloudflare && !(AUTHORIZATION_DISCOVERY_PATHS.has(url.pathname) || RESOURCE_DISCOVERY_PATHS.has(url.pathname) || [AUTHORIZATION_PATH,CONSENT_PATH,REGISTER_PATH,TOKEN_PATH,REVOKE_PATH,MCP_PATH,CCM_ICON_ROUTE].includes(url.pathname))) {
     sendJson(response,404,{error:'not_found'}); return;
   }
   if (url.pathname === CCM_ICON_ROUTE) {
@@ -1296,7 +1296,7 @@ async function handleRequest(request, response, runtime) {
   }
   if (url.pathname === '/ccm/download' || url.pathname.startsWith('/ccm/download/') ||
       url.pathname === '/ccm/preview' || url.pathname.startsWith('/ccm/preview/')) {
-    proxyPublishedFile(request, response, url, runtime);
+    sendJson(response, 404, { error: 'not_found' }, { noStore: true });
     return;
   }
   if (request.method === 'OPTIONS') {
@@ -1448,6 +1448,22 @@ export async function closeCcmOAuthServer(runtime) {
   });
 }
 
+// Separate listener: only the private Tailnet Serve endpoint routes here.
+// Never expose MCP, OAuth, owner management or the icon on this listener.
+export function createPrivatePublicationServer(runtime) {
+  return http.createServer((request, response) => {
+    let url;
+    try { url = new URL(request.url || '/', 'http://127.0.0.1'); }
+    catch { sendJson(response, 400, { error: 'invalid_url' }, { noStore: true }); return; }
+    response.on('finish', () => appendHttpTrace(runtime, 'HTTP private-publication ' + request.method + ' /ccm/file/[redacted] status=' + response.statusCode));
+    if (!DOWNLOAD_ROUTE.test(url.pathname)) {
+      sendJson(response, 404, { error: 'not_found' }, { noStore: true });
+      return;
+    }
+    proxyPublishedFile(request, response, url, runtime);
+  });
+}
+
 export function createOAuthOwnerServer(runtime) {
   const config = runtime.config;
   return http.createServer(async (req,res) => {
@@ -1488,6 +1504,8 @@ async function main() {
   }
   const owner = createOAuthOwnerServer(runtime);
   await new Promise((resolve,reject)=>{owner.once('error',reject);owner.listen(18211,'127.0.0.1',resolve);});
+  const publications = createPrivatePublicationServer(runtime);
+  await new Promise((resolve,reject)=>{publications.once('error',reject);publications.listen(18212,'127.0.0.1',resolve);});
   logMessage(
     console,
     'log',
@@ -1500,7 +1518,7 @@ async function main() {
     }
     shuttingDown = true;
     await Promise.all(runtimes.map(closeCcmOAuthServer));
-    await new Promise(resolve=>owner.close(resolve));
+    await Promise.all([owner, publications].map(server => new Promise(resolve => server.close(resolve))));
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

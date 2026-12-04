@@ -20,6 +20,7 @@
       "CCM_UPSTREAM_URL": "http://127.0.0.1:18209/ccm",
       "CCM_ISSUER": "https://your-host.example.invalid/ccm",
       "CCM_RESOURCE": "https://your-host.example.invalid/ccm/mcp",
+      "CCM_PUBLISH_ORIGIN": "https://your-tailnet-host.example.invalid:4194",
       "CCM_STATE_FILE": ".state/oauth/ccm-oauth-state.json",
       "CCM_UPSTREAM_SESSION_FILE": ".state/oauth/ccm-upstream-session.json",
       "CCM_APPROVAL_SECRET_FILE": ".state/oauth/ccm-approval-secret.txt",

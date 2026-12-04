@@ -105,7 +105,7 @@ try {
         if(-not (LauncherAlive)){ return }
         $gateway=$null
         try {
-            foreach($port in @(18208,18209,18301)){
+            foreach($port in @(18208,18209,18212,18301)){
                 if(Listener $port){ throw "Port $port is already in use; refusing to claim it." }
             }
 
@@ -116,6 +116,7 @@ try {
             if(-not (WaitPort 18209 20)){ throw 'CCM Controller did not listen on 18209.' }
             if(-not (WaitPort 18301 10)){ throw 'CCM WorkerHub did not listen on 18301.' }
             if(-not (WaitPort 18208 10)){ throw 'CCM OAuth sidecar did not listen on 18208.' }
+            if(-not (WaitPort 18212 10)){ throw 'CCM private publication sidecar did not listen on 18212.' }
             if(-not (WaitHealthy 20)){ throw 'CCM health checks did not become ready.' }
 
             $health=(Invoke-RestMethod 'http://127.0.0.1:18209/ccm/health' -TimeoutSec 3)

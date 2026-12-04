@@ -4,8 +4,7 @@ $ErrorActionPreference='Stop'
 $port=18208
 $routes=@(
   '/ccm/mcp',
-  '/ccm/download',
-  '/ccm/preview',
+  '/ccm/preview/icon.png',
   '/ccm/authorize',
   '/ccm/token',
   '/ccm/register',

@@ -5,7 +5,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createConfig } from '../ccm-sidecar/config.mjs';
-import { createCcmOAuthServer, listenCcmOAuthServer, closeCcmOAuthServer } from '../ccm-sidecar/server.mjs';
+import { createCcmOAuthServer, listenCcmOAuthServer, closeCcmOAuthServer, createPrivatePublicationServer } from '../ccm-sidecar/server.mjs';
+
+async function listenPrivate(runtime) {
+  const server = createPrivatePublicationServer(runtime);
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  return server;
+}
 
 test('HTTPS file sidecar streams 16 MiB without OAuth and redacts URL tokens', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ccm-publish-proxy-'));
@@ -23,9 +29,12 @@ test('HTTPS file sidecar streams 16 MiB without OAuth and redacts URL tokens', a
     configValues: { CCM_ISSUER: 'https://example.test/ccm', CCM_RESOURCE: 'https://example.test/ccm/mcp' },
   });
   const server = createCcmOAuthServer({ config, downloadUpstreamPort: upstream.address().port });
+  const cf = createCcmOAuthServer({ config, oauthStore: server.store, trustCloudflare: true, downloadUpstreamPort: upstream.address().port });
+  const privateServer = await listenPrivate(server);
   try {
     await listenCcmOAuthServer(server, 0);
-    const base = 'http://127.0.0.1:' + server.server.address().port;
+    await listenCcmOAuthServer(cf, 0);
+    const base = 'http://127.0.0.1:' + privateServer.address().port;
     const url = base + '/ccm/download/' + token;
     assert.equal((await fetch(base + '/ccm/download/start/' + token)).status, 404);
     const received = await fetch(url);
@@ -37,11 +46,22 @@ test('HTTPS file sidecar streams 16 MiB without OAuth and redacts URL tokens', a
     assert.equal((await tracked.arrayBuffer()).byteLength, bytes.length);
     assert.equal((await fetch(url + '?leak=1', { method: 'POST' })).status, 405);
     assert.equal((await fetch(base + '/ccm/download/not-a-token?utm_source=chatgpt.com')).status, 404);
-    assert.equal((await fetch(base + '/ccm/mcp', { method: 'POST' })).status, 401);
+    assert.equal((await fetch(base + '/ccm/mcp', { method: 'POST' })).status, 404);
+    assert.equal((await fetch(base + '/ccm/preview/icon.png')).status, 404);
+    assert.equal((await fetch(base + '/oauth-owner', { method: 'POST' })).status, 404);
+    for (const publicServer of [server, cf]) {
+      const publicBase = 'http://127.0.0.1:' + publicServer.server.address().port;
+      assert.equal((await fetch(publicBase + '/ccm/download/' + token)).status, 404);
+      assert.equal((await fetch(publicBase + '/ccm/preview/' + token)).status, 404);
+      assert.equal((await fetch(publicBase + '/ccm/mcp', { method: 'POST' })).status, 401);
+      assert.equal((await fetch(publicBase + '/ccm/preview/icon.png')).status, 200);
+    }
     const trace = await fs.readFile(path.join(config.logDir, 'ccm-http.log'), 'utf8');
     assert.ok(!trace.includes(token));
     assert.match(trace, /\[redacted\]/);
   } finally {
+    await new Promise(resolve => privateServer.close(resolve));
+    await closeCcmOAuthServer(cf);
     await closeCcmOAuthServer(server);
     await new Promise((resolve) => upstream.close(resolve));
     await fs.rm(root, { recursive: true, force: true });
@@ -61,13 +81,14 @@ test('File sidecar blocks invalid upstream Content-Length and redirects', async 
     approvalSecret: 'A'.repeat(32),
     configValues: { CCM_ISSUER: 'https://example.test/ccm', CCM_RESOURCE: 'https://example.test/ccm/mcp' } });
   const server = createCcmOAuthServer({ config, downloadUpstreamPort: upstream.address().port });
+  const privateServer = await listenPrivate(server);
   try {
-    await listenCcmOAuthServer(server, 0);
-    const url = 'http://127.0.0.1:' + server.server.address().port + '/ccm/download/' + token;
+    const url = 'http://127.0.0.1:' + privateServer.address().port + '/ccm/download/' + token;
     assert.equal((await fetch(url)).status, 502);
     redirect = true;
     assert.equal((await fetch(url)).status, 502);
   } finally {
+    await new Promise(resolve => privateServer.close(resolve));
     await closeCcmOAuthServer(server);
     await new Promise((resolve) => upstream.close(resolve));
     await fs.rm(root, { recursive: true, force: true });
@@ -95,9 +116,9 @@ test('Sidecar proxies safe plain-text view over existing preview route', async (
     allowEphemeral: true, approvalSecret: 'A'.repeat(32),
     configValues: { CCM_ISSUER: 'https://example.test/ccm', CCM_RESOURCE: 'https://example.test/ccm/mcp' } });
   const server = createCcmOAuthServer({ config, downloadUpstreamPort: upstream.address().port });
+  const privateServer = await listenPrivate(server);
   try {
-    await listenCcmOAuthServer(server, 0);
-    const base = 'http://127.0.0.1:' + server.server.address().port;
+    const base = 'http://127.0.0.1:' + privateServer.address().port;
     const url = base + '/ccm/preview/' + token;
     const result = await fetch(url + '?utm_source=chatgpt.com');
     assert.equal(result.status, 200);
@@ -112,6 +133,7 @@ test('Sidecar proxies safe plain-text view over existing preview route', async (
     assert.equal((await fetch(url, { method: 'POST' })).status, 405);
     assert.equal((await fetch(base + '/ccm/preview/not-a-token')).status, 404);
   } finally {
+    await new Promise(resolve => privateServer.close(resolve));
     await closeCcmOAuthServer(server);
     await new Promise((resolve) => upstream.close(resolve));
     await fs.rm(root, { recursive: true, force: true });
