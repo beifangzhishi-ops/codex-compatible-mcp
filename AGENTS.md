@@ -61,3 +61,4 @@
 
 - OAuth owner actions are private management-page POSTs with existing Origin/CSRF checks, relayed to the authenticated loopback-only sidecar owner listener. Never route port 18211 or the private management page publicly. Secret rotation does not revoke existing authorization; revocation is explicit. A configured second HTTPS origin uses the dedicated CF listener with its own issuer/resource/session context and the same single-writer OAuth store; preserve the primary origin until the owner explicitly authorizes removal.
 - 安全威胁模型：重点防御外部未授权访问、凭据泄露及其他公网服务漏洞。用户授权维护 CCM 本身时，不将维护模型蓄意绕过 CCM 自身权限机制作为防护目标，不为此增加额外的自我隔离或要求敏感状态必须迁出项目目录。正常任务的沙箱、审批及权限执行机制保持有效，维护操作仍须遵守用户授权范围。
+- 文件组织：CCM 自有配置、运行状态和日志集中在安装项目内；`.state/controller/` 存放 Controller 状态，`.state/oauth/` 存放 OAuth 状态，`logs/` 存放运行日志。运行状态及本地配置不纳入 Git。保留已有访问控制，操作系统服务及原生沙箱自身状态使用各自的系统位置。

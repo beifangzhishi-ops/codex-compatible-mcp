@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createConfig } from '../ccm-sidecar/config.mjs';
-import { migrateOAuthState } from '../scripts/migrate-oauth-state.mjs';
+import { relocateState } from '../scripts/relocate-state.mjs';
 import {
   OAuthStore,
   createPkceChallenge,
@@ -846,18 +846,23 @@ test('owner endpoint rotates only secret and supports explicit family revocation
   } finally {await new Promise(resolve=>owner.close(resolve));await closeCcmOAuthServer(runtime);await fs.rm(root,{recursive:true,force:true});}
 });
 
-test('explicit legacy OAuth migration keeps existing authorization state and does not overwrite destination',async()=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ccm-oauth-migrate-'));
+test('offline state relocation preserves Controller and both OAuth origin states and refuses collisions',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ccm-state-relocate-'));
   try{
-    await fs.mkdir(path.join(root,'.state'));await fs.mkdir(path.join(root,'protected'));
-    const old=path.join(root,'.state','ccm-oauth-state.json'), dest=path.join(root,'protected','state.json');
-    await fs.writeFile(old,'original');
-    const config={rootDir:root,stateFile:dest,approvalSecretFile:path.join(root,'protected','secret.txt'),upstreamSessionFile:path.join(root,'protected','session.json')};
-    migrateOAuthState(config);
-    assert.equal(await fs.readFile(dest,'utf8'),'original');
-    await assert.rejects(fs.stat(old),{code:'ENOENT'});
-    await fs.writeFile(old,'stale');
-    migrateOAuthState(config);
-    assert.equal(await fs.readFile(dest,'utf8'),'original');
+    const source=path.join(root,'old'), install=path.join(root,'install');
+    const state=path.join(install,'.state');
+    for(const dir of [path.join(source,'oauth'),path.join(source,'rules'),path.join(source,'threads','demo'),path.join(state,'controller'),path.join(state,'oauth')]) await fs.mkdir(dir,{recursive:true});
+    const entries=[['oauth/ccm-oauth-state.json','oauth/ccm-oauth-state.json'],['oauth/ccm-approval-secret.txt','oauth/ccm-approval-secret.txt'],['oauth/ccm-upstream-session.json','oauth/ccm-upstream-session.json'],['oauth/ccm-upstream-session.json.cf','oauth/ccm-upstream-session.json.cf'],['rules/default.rules','controller/rules/default.rules'],['threads/demo/events.jsonl','controller/threads/demo/events.jsonl'],['global-rules.txt','controller/global-rules.txt'],['approval-receipts.json','controller/approval-receipts.json'],['trusted-package-scripts.json','controller/trusted-package-scripts.json'],['transfer-tasks.json','controller/transfer-tasks.json']];
+    for(const [old] of entries) await fs.writeFile(path.join(source,old),old);
+    await fs.writeFile(path.join(state,'controller','global-rules.txt'),'collision');
+    assert.throws(()=>relocateState(source,install),/already exists/);
+    assert.equal(await fs.readFile(path.join(source,'rules/default.rules'),'utf8'),'rules/default.rules');
+    await fs.unlink(path.join(state,'controller','global-rules.txt'));
+    relocateState(source,install);
+    for(const [old,dest] of entries){
+      assert.equal(await fs.readFile(path.join(state,dest),'utf8'),old);
+      await assert.rejects(fs.stat(path.join(source,old)),{code:'ENOENT'});
+    }
+    relocateState(source,install);
   }finally{await fs.rm(root,{recursive:true,force:true});}
 });

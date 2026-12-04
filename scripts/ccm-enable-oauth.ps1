@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 $repoRoot=Split-Path -Parent $PSScriptRoot
 $example=Join-Path $repoRoot 'ccm.config.example.json'
 $config=Join-Path $repoRoot 'ccm.config.json'
-$stateDir=Join-Path $repoRoot '.state'
+$stateDir=Join-Path $repoRoot '.state\oauth'
 $secretFile=Join-Path $stateDir 'ccm-approval-secret.txt'
 $utf8=New-Object Text.UTF8Encoding($false)
 

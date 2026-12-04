@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { migrateConfiguredOAuthState } from './migrate-oauth-state.mjs';
+import { relocateConfiguredState } from './relocate-state.mjs';
 
-migrateConfiguredOAuthState();
+relocateConfiguredState();
 
 const children = new Set();
 let stopping = false;

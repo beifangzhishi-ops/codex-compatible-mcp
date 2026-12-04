@@ -120,19 +120,19 @@ export function createConfig(options = {}) {
 
   const selectedStateFile = resolveFromRoot(
     rootDir,
-    stateFile ?? values.CCM_STATE_FILE ?? '.state/ccm-oauth-state.json',
+    stateFile ?? values.CCM_STATE_FILE ?? '.state/oauth/ccm-oauth-state.json',
   );
   const selectedUpstreamSessionFile = resolveFromRoot(
     rootDir,
     upstreamSessionFile ??
       values.CCM_UPSTREAM_SESSION_FILE ??
-      '.state/ccm-upstream-session.json',
+      '.state/oauth/ccm-upstream-session.json',
   );
   const selectedApprovalSecretFile = resolveFromRoot(
     rootDir,
     approvalSecretFile ??
       values.CCM_APPROVAL_SECRET_FILE ??
-      '.state/ccm-approval-secret.txt',
+      '.state/oauth/ccm-approval-secret.txt',
   );
   const selectedLogDir = resolveFromRoot(rootDir, logDir ?? values.CCM_LOG_DIR ?? 'logs');
 
@@ -151,7 +151,6 @@ export function createConfig(options = {}) {
     logDir: selectedLogDir,
     tokenTtlSeconds: selectedTtl,
     approvalSecret,
-    migrateLegacyState: values.CCM_MIGRATE_LEGACY_OAUTH_STATE === '1',
     alternateOrigin: values.CCM_ALTERNATE_ORIGIN ? new URL(requireHttpsIdentity('CCM_ALTERNATE_ORIGIN', values.CCM_ALTERNATE_ORIGIN, '')).origin : null,
   });
 }
