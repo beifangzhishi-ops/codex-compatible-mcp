@@ -48,6 +48,31 @@ export class CodexExecPolicy {
     return reply.result;
   }
 
+  readRules() {
+    const text = fs.existsSync(this.stateFile) ? fs.readFileSync(this.stateFile, 'utf8') : '';
+    return { text, revision: crypto.createHash('sha256').update(text).digest('hex') };
+  }
+
+  saveRules(text, revision) {
+    if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text) > 16000) {
+      throw new Error('Invalid execution rules (maximum 16000 bytes, no NUL).');
+    }
+    if (this.readRules().revision !== revision) throw new Error('Execution rules changed; reload before saving.');
+    fs.mkdirSync(path.dirname(this.stateFile), { recursive: true });
+    const temporary = this.stateFile + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      fs.writeFileSync(temporary, text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      // The native check operation parses the entire candidate, including match examples.
+      this.#run({ op: 'check', rules: [temporary], tokens: ['__ccm_policy_validation__'] });
+      if (this.readRules().revision !== revision) throw new Error('Execution rules changed; reload before saving.');
+      fs.renameSync(temporary, this.stateFile);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+    this.audit?.({ component: 'codex-execpolicy', event: 'owner_rules_saved' });
+    return this.readRules();
+  }
+
   matchSegment({ tokens, emit = true }) {
     if (!validatePrefixTokens(tokens)) return null;
     const result = this.#run({

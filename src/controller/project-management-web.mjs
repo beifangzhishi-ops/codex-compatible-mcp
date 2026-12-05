@@ -3,12 +3,25 @@ import { randomBytes, createHash } from 'node:crypto';
 import { listManagedProjects, manageProject } from './project-management.mjs';
 import { FULL_ACCESS_DURATIONS } from './web-full-access.mjs';
 import { GlobalRules, MAX_GLOBAL_RULES_LENGTH } from './global-rules.mjs';
+import { simpleRules, editExecutionRules } from './execution-rules-editor.mjs';
 
 const token = () => randomBytes(32).toString('base64url');
 const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
 const script = `
+const policySearch=document.querySelector('#execution-rule-search');
+if(policySearch){
+  const rows=[...document.querySelectorAll('.execution-rule')];
+  const status=document.querySelector('#execution-rule-search-status');
+  policySearch.addEventListener('input',()=>{
+    const query=policySearch.value.trim().toLowerCase();
+    let count=0;
+    for(const row of rows){row.hidden=!row.dataset.search.toLowerCase().includes(query);if(!row.hidden)count++;}
+    status.textContent=query?'匹配 '+count+' / '+rows.length+' 条规则':'';
+  });
+}
+document.querySelectorAll('[data-policy-delete]').forEach(f=>f.onsubmit=()=>confirm('确认删除该命令规则？'));
 const projectSearch=document.querySelector('#project-search');
 if(projectSearch){
   const projects=[...document.querySelectorAll('.project')];
@@ -81,7 +94,8 @@ const scriptHash = createHash('sha256').update(script).digest('base64');
 const style = 'body{font:16px system-ui,sans-serif;background:#f5f6f8;color:#18212e;margin:0}main{max-width:760px;margin:auto;padding:20px 16px 48px}header{display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:26px;margin:12px 0}h2{font-size:19px;margin:0 0 14px}p{line-height:1.5;margin:8px 0}section,article{background:white;border:1px solid #dce1e8;border-radius:12px;padding:16px;margin:14px 0}article{padding:12px;background:#fafbfc}small,.muted{color:#536274;overflow-wrap:anywhere}label{display:block;margin:10px 0}input,select,button{font:inherit;border-radius:8px;border:1px solid #bac4d1;padding:10px;box-sizing:border-box}input,select{width:100%;background:white}button{background:#253f67;color:white;cursor:pointer;border:0}button.secondary{background:#e6eaf0;color:#18212e}button.danger{background:#fce9e7;color:#8d2424}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions form{margin:0}.notice{background:#e8f4eb;border-color:#a7cfb0}.error{background:#fff0ef;border-color:#e4ada7}code{display:block;overflow-wrap:anywhere;user-select:all;padding:10px;background:#f0f2f5;border-radius:6px}a{color:#274d87}';
 const projectStyle = '.project{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;margin:8px 0}.project-info{flex:1;min-width:0}.project-info strong{display:block;overflow-wrap:anywhere}.project-path{display:block;white-space:nowrap;overflow-x:auto;overflow-y:hidden;overflow-wrap:normal;margin:3px 0 0;font-size:14px;line-height:1.4}.project .actions{flex:none;flex-wrap:nowrap;gap:6px;margin:0}.project .actions button{white-space:nowrap;padding:8px;font-size:14px}.handle-result{flex:0 0 100%;min-width:0;font-size:14px}.handle-result code{white-space:pre-wrap;margin:6px 0}.handle-result [hidden]{display:none}.handle-result button{padding:5px 8px;font-size:14px}button:disabled{opacity:.6;cursor:wait}';
 const searchStyle = '.project[hidden]{display:none}.project-search{margin:14px 0}.project-search input{margin-top:6px}.project-search-status:not(:empty){display:block;margin-top:6px}';
-const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
+const policyStyle = '.execution-rule[hidden]{display:none}.execution-rule{padding:8px 10px;margin:8px 0}.execution-rule summary{cursor:pointer;display:flex;align-items:center;gap:8px}.execution-rule summary::before{content:"▸";color:#536274}.execution-rule[open] summary::before{content:"▾"}.execution-command{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;font:14px monospace}.execution-decision{white-space:nowrap;font-size:13px}.execution-policy textarea{width:100%;box-sizing:border-box;font:14px monospace;padding:8px;border:1px solid #bac4d1;border-radius:8px;resize:vertical}.execution-policy details{margin-top:10px}.execution-policy summary{cursor:pointer}.execution-policy form button{margin-top:4px}';
+const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+policyStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
 function send(res, status, body, headers = {}) {
   res.writeHead(status, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-"+scriptHash+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...headers});
   res.end(html(body));
@@ -112,6 +126,30 @@ function globalRulesSection(rules, csrf) {
   return '<section><h2>全局规则</h2><p class="muted">保存后，下次调用 get_global_rules 即读取最新规则，无需重启 CCM 或刷新工具。</p>'+
     form('rules_save',csrf,hidden('revision',rules.revision)+'<label>模型全局规则<textarea name="rules" rows="10" maxlength="'+MAX_GLOBAL_RULES_LENGTH+'" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #bac4d1;border-radius:8px;resize:vertical">\n'+escape(rules.text)+'</textarea></label>','保存规则')+'</section>';
 }
+const decisionLabels = {allow:'放行 · Allow',prompt:'审批 · Prompt',forbidden:'禁止 · Forbidden'};
+function policyFields(tokens, decision) {
+  return '<label>命令参数（JSON 数组）<input name="tokens" required value="'+escape(JSON.stringify(tokens))+'" placeholder="[&quot;git&quot;,&quot;status&quot;]"></label>'+
+    '<label>决策<select name="decision">'+Object.entries(decisionLabels).map(([key,label])=>'<option value="'+key+'"'+(key===decision?' selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+}
+function executionRulesSection(policy, csrf) {
+  if (!policy) return '';
+  const simple = simpleRules(policy.text);
+  const revision = hidden('revision',policy.revision);
+  let body='<section class="execution-policy"><h2>执行权限规则</h2><p class="muted">所有 Worker 和工作区即时生效。未匹配规则时正常沙箱执行。</p>';
+  if (simple) {
+    body+='<label>搜索命令规则<input id="execution-rule-search" type="search" autocomplete="off" placeholder="命令、参数或决策"></label><small id="execution-rule-search-status" role="status"></small><p class="muted">'+simple.rows.length+' 条规则</p>';
+    for (const row of simple.rows) {
+      const command=row.tokens.map(t=>/\s/.test(t)?JSON.stringify(t):t).join(' ');
+      const fields=revision+hidden('index',row.index);
+      body+='<details class="execution-rule" data-search="'+escape(command+' '+decisionLabels[row.decision])+'"><summary><span class="execution-command" title="'+escape(command)+'">'+escape(command)+'</span><span class="execution-decision">'+decisionLabels[row.decision]+'</span></summary>'+
+        form('execution_rule_edit',csrf,fields+policyFields(row.tokens,row.decision),'保存修改')+
+        form('execution_rule_delete',csrf,fields,'删除规则','data-policy-delete','danger')+'</details>';
+    }
+    body+='<details><summary>＋ 添加规则</summary>'+form('execution_rule_add',csrf,revision+policyFields([], 'prompt'),'添加规则')+'</details>';
+  } else body+='<p class="muted">当前文件包含高级规则，请使用原始编辑器。</p>';
+  body+='<details'+(simple?'':' open')+'><summary>编辑原始 .rules 文件</summary>'+form('execution_rules_save',csrf,revision+'<label>原始规则<textarea name="policy" rows="12">\n'+escape(policy.text)+'</textarea></label>','保存执行权限规则')+'</details>';
+  return body+'</section>';
+}
 function oauthSection(data,csrf) {
   if (!data) return '';
   if (data.error) return '<section><h2>OAuth</h2><p>OAuth 服务暂不可用</p></section>';
@@ -131,7 +169,7 @@ function oauthSection(data,csrf) {
   }
   return body+'</section>';
 }
-function dashboard(data, session, grants, rules, oauth) {
+function dashboard(data, session, grants, rules, oauth, policy) {
   const flash = session.flash;
   session.flash = null;
   const registered = session.registered;
@@ -142,6 +180,7 @@ function dashboard(data, session, grants, rules, oauth) {
     body += '</section>';
   }
   body += fullAccessSection(grants, session.csrf);
+  body += executionRulesSection(policy, session.csrf);
   body += oauthSection(oauth,session.csrf);
   body += globalRulesSection(rules, session.csrf);
   body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small class="muted">各电脑内按最近活跃排序，刷新后更新顺序。</small><small id="project-search-status" class="project-search-status" role="status"></small></div>';
@@ -191,7 +230,7 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
           sessions.set(id,session);
           headers={'Set-Cookie':sessionCookie(id,secure,ttl/1000)};
         }
-        send(res,200,dashboard(await list(runtime),session,runtime.webFullAccess.list(),globalRules.read(),oauthOwner ? await oauthOwner('list').catch(()=>({error:true})) : null),headers); return;
+        send(res,200,dashboard(await list(runtime),session,runtime.webFullAccess.list(),globalRules.read(),oauthOwner ? await oauthOwner('list').catch(()=>({error:true})) : null,runtime.codexPolicy?.readRules()),headers); return;
       }
       const params=await readForm(req);
       const action=params.get('action');
@@ -210,6 +249,13 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
           globalRules.save(params.get('rules'), params.get('revision'));
           session.flash = {message:'全局规则已保存，下次读取立即生效。'};
         } catch(error) { session.flash={error:String(error?.message||error)}; }
+        redirect(res); return;
+      }
+      if (runtime.codexPolicy && ['execution_rules_save','execution_rule_add','execution_rule_edit','execution_rule_delete'].includes(action)) {
+        try {
+          editExecutionRules(runtime.codexPolicy,params);
+          session.flash={message:'执行权限规则已保存，即时生效。'};
+        } catch(error) {session.flash={error:String(error?.message||error)};}
         redirect(res); return;
       }
       if (action === 'grant_issue' || action === 'grant_revoke') {

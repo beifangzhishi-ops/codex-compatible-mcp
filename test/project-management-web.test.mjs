@@ -5,6 +5,10 @@ import { createProjectManagementServer } from '../src/controller/project-managem
 import { WebFullAccess } from '../src/controller/web-full-access.mjs';
 import { GlobalRules } from '../src/controller/global-rules.mjs';
 import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { CodexExecPolicy, DEFAULT_POLICY_BINARY } from '../src/controller/codex-execpolicy.mjs';
 
 test('project management page opens without login, accepts tracking parameters and protects actions against CSRF', async () => {
   const calls=[];
@@ -115,6 +119,56 @@ test('project management page opens without login, accepts tracking parameters a
   }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
+test('owner edits native command rules, rejects invalid and stale changes, and protects mutations', {skip:!fs.existsSync(DEFAULT_POLICY_BINARY)}, async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ccm-owner-policy-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const policy=new CodexExecPolicy({stateFile:path.join(dir,'default.rules')});
+  policy.allow({prefixTokens:['git','status']});
+  const server=createProjectManagementServer({webFullAccess:new WebFullAccess(),codexPolicy:policy},{port:4193,list:async()=>({environments:[]})});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+server.address().port;
+  const headers={Host:'127.0.0.1:4193'};
+  const request=(method,headers,body)=>new Promise((resolve,reject)=>{
+    const req=http.request(base,{method,headers},res=>{
+      let text='';res.setEncoding('utf8');res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,headers:{get:n=>Array.isArray(res.headers[n])?res.headers[n][0]:res.headers[n]},text:async()=>text}));
+    });req.on('error',reject);req.end(body);
+  });
+  const get=()=>request('GET',headers);
+  try {
+    const page=await get(), html=await page.text();
+    assert.match(html,/执行权限规则/);
+    assert.match(html,/git status/);
+    assert.doesNotMatch(html,/可信项目脚本/);
+    const csrf=html.match(/name="csrf" value="([^"]+)"/)[1];
+    const cookie=page.headers.get('set-cookie').split(';')[0];
+    const post=(fields,extra={})=>request('POST',{...headers,Cookie:cookie,Origin:'http://127.0.0.1:4193','Content-Type':'application/x-www-form-urlencoded',...extra},new URLSearchParams({csrf,revision:policy.readRules().revision,...fields}).toString());
+    const add={action:'execution_rule_add',tokens:'["git","push"]',decision:'forbidden'};
+    assert.equal((await post({...add,csrf:'bad'})).status,403);
+    assert.equal((await post(add,{Origin:'https://evil.example'})).status,403);
+    assert.equal(policy.matchSegment({tokens:['git','push']}),null);
+    assert.equal((await post(add)).status,303);
+    assert.equal(policy.matchSegment({tokens:['git','push']}).decision,'forbidden');
+    assert.equal((await post({action:'execution_rule_edit',index:'1',tokens:'["git","push"]',decision:'prompt'})).status,303);
+    assert.equal(policy.matchSegment({tokens:['git','push']}).decision,'prompt');
+    assert.equal((await post({action:'execution_rule_delete',index:'1'})).status,303);
+    assert.equal(policy.matchSegment({tokens:['git','push']}),null);
+    const before=policy.readRules();
+    assert.equal((await post({action:'execution_rules_save',policy:'invalid('})).status,303);
+    assert.deepEqual(policy.readRules(),before);
+    policy.allow({prefixTokens:['git','fetch']});
+    assert.equal((await post({action:'execution_rules_save',policy:'',revision:before.revision})).status,303);
+    assert.equal(policy.matchSegment({tokens:['git','fetch']}).decision,'allow');
+    const advanced='prefix_rule(pattern=["git", ["status", "log"]], decision="allow")\n';
+    assert.equal((await post({action:'execution_rules_save',policy:advanced})).status,303);
+    assert.equal(policy.matchSegment({tokens:['git','log']}).decision,'allow');
+    assert.match(await (await get()).text(),/当前文件包含高级规则/);
+    assert.equal((await post(add)).status,303);
+    assert.equal(policy.readRules().text,advanced);
+    assert.equal((await post({action:'execution_rules_save',policy:''})).status,303);
+    assert.equal(policy.matchSegment({tokens:['git','log']}),null);
+  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
 test('browser copies inline, clears success and retains a manual fallback on clipboard denial', {skip:!process.env.CCM_TEST_MANAGEMENT_BROWSER}, async()=>{
   const probe=http.createServer();
   await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
@@ -176,5 +230,49 @@ test('browser copies inline, clears success and retains a manual fallback on cli
     assert.equal(await second.locator('code').textContent(),handleText.replace('demo','second'));
     await second.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(await page.locator('.handle-result:visible').count(),0);
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test('browser searches and edits command rules on mobile', {skip:!process.env.CCM_TEST_MANAGEMENT_BROWSER||!fs.existsSync(DEFAULT_POLICY_BINARY)}, async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ccm-owner-policy-browser-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const policy=new CodexExecPolicy({stateFile:path.join(dir,'default.rules')});
+  policy.allow({prefixTokens:['git','status']});
+  policy.allow({prefixTokens:['C:\\Program Files\\Example\\long executable.exe','--example']});
+  const probe=http.createServer();
+  await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
+  const port=probe.address().port;
+  await new Promise(resolve=>probe.close(resolve));
+  const server=createProjectManagementServer({webFullAccess:new WebFullAccess(),codexPolicy:policy},{port,list:async()=>({environments:[]})});
+  await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  let browser;
+  try {
+    browser=await chromium.launch({executablePath:process.env.CCM_TEST_MANAGEMENT_BROWSER,headless:true});
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await page.goto('http://127.0.0.1:'+port+'/');
+    const search=page.getByRole('searchbox',{name:'搜索命令规则'});
+    await search.fill('git');
+    assert.equal(await page.locator('.execution-rule:visible').count(),1);
+    await search.fill('');
+    assert.equal(await page.locator('.execution-rule:visible').count(),2);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    const add=page.locator('.execution-policy details').filter({has:page.locator('summary', {hasText:'＋ 添加规则'})});
+    await add.locator('summary').click();
+    await add.locator('input[name=tokens]').fill('["git","log"]');
+    await add.locator('select').selectOption('allow');
+    await add.getByRole('button',{name:'添加规则',exact:true}).click();
+    await page.getByText('执行权限规则已保存，即时生效。').waitFor();
+    assert.equal(policy.matchSegment({tokens:['git','log']}).decision,'allow');
+    const row=page.locator('.execution-rule').filter({hasText:'git log'});
+    await row.locator('summary').click();
+    await row.locator('select').selectOption('forbidden');
+    await row.getByRole('button',{name:'保存修改'}).click();
+    await page.getByText('执行权限规则已保存，即时生效。').waitFor();
+    assert.equal(policy.matchSegment({tokens:['git','log']}).decision,'forbidden');
+    await row.locator('summary').click();
+    page.once('dialog',dialog=>dialog.accept());
+    await row.getByRole('button',{name:'删除规则'}).click();
+    await page.getByText('执行权限规则已保存，即时生效。').waitFor();
+    assert.equal(policy.matchSegment({tokens:['git','log']}),null);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 });
