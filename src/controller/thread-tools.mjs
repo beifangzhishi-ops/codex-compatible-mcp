@@ -8,7 +8,7 @@ const CONTEXT_TOOLS = new Set(['exec_command', 'apply_patch', 'view_image', 'imp
 const THREAD_PARAM = z.string().uuid().optional().describe('Reuse the returned CCM thread_id; omit only to start a new thread.');
 
 function modelResult(result, id, manager, created = false) {
-  const announcement = created ? `New CCM thread. Write the following exact line once in your next user-visible chat message, then continue the task without waiting for confirmation: CCM Thread ID: ${id}` : null;
+  const announcement = created ? `New CCM thread. Always remember this thread ID as critical conversation state, including after context compaction. Reuse it in subsequent CCM calls. Write the following exact line once in your next user-visible chat message, then continue the task without waiting for confirmation: CCM Thread ID: ${id}` : null;
   const clean = value => {
     if (!value || typeof value !== 'object') return value;
     const copy = { ...value };

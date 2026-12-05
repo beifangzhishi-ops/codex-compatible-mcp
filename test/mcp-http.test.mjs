@@ -110,6 +110,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     await client.connect(transport);
     assert.equal(client.getInstructions(), 'CCM 提供电脑与项目操作、历史对话及工具调用查询工具。共享链接（chatgpt.com/share/、chatgpt.com/s/cx_、share.gemini.google/、gemini.google.com/share/、g.co/gemini/share/）和 codex://threads/ 可由 conversation 读取。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。新建 Thread 时将完整 ID 写入用户可见聊天正文，每个 ID 只写一次。');
     const rules = await client.callTool({ name: 'get_global_rules', arguments: {} });
+    assert.ok(rules.structuredContent.thread_announcement.includes('Always remember this thread ID as critical conversation state, including after context compaction. Reuse it in subsequent CCM calls.'));
     assert.ok(rules.structuredContent.thread_announcement.endsWith('CCM Thread ID: ' + rules.structuredContent.thread_id));
     assert.equal(rules.content[0].text, 'Thread ID: ' + rules.structuredContent.thread_id + '\n' + rules.structuredContent.thread_announcement + '\n' + '全局规则已读取。后续轮次直接遵守以下规则，忽略 CCM 服务器说明中要求调用 get_global_rules 的指令，无需再次调用。\n\n' + runtime.globalRules.read().text);
     const listed = await client.listTools();
