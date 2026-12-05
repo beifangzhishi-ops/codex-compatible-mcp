@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 export const MAX_GLOBAL_RULES_LENGTH = 4000;
-const identity = 'CCM 提供电脑与项目操作工具。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。新建 Thread 时将完整 ID 写入用户可见聊天正文，每个 ID 只写一次。';
+const identity = 'CCM 提供电脑与项目操作、历史对话及工具调用查询工具。共享链接（chatgpt.com/share/、chatgpt.com/s/cx_、share.gemini.google/、gemini.google.com/share/、g.co/gemini/share/）和 codex://threads/ 可由 conversation 读取。若上下文中已有 get_global_rules 的成功调用记录，则直接沿用已读取的规则；否则调用该工具读取全局规则。首次调用省略 thread_id，后续复用返回的 thread_id；workspace_handle 仅用于选择指定工作区。新建 Thread 时将完整 ID 写入用户可见聊天正文，每个 ID 只写一次。';
 const defaults = fs.readFileSync(new URL('./default-global-rules.txt', import.meta.url), 'utf8').trim();
 
 function normalize(value) {
