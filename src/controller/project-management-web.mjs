@@ -10,6 +10,9 @@ const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
 const script = `
+let guardianDrag=null;
+document.querySelectorAll('[data-guardian-position]').forEach(row=>{const handle=row.querySelector('[data-guardian-drag]');if(!handle)return;handle.addEventListener('dragstart',event=>{guardianDrag=row;event.dataTransfer.setData('text/plain',row.dataset.guardianPosition);});handle.addEventListener('dragend',()=>guardianDrag=null);row.addEventListener('dragover',event=>{if(guardianDrag)event.preventDefault();});row.addEventListener('drop',event=>{event.preventDefault();if(!guardianDrag||guardianDrag===row)return;const form=guardianDrag.querySelector('[data-guardian-order]');if(!form)return;form.elements.position.value=row.dataset.guardianPosition;form.requestSubmit();});});
+
 const policySearch=document.querySelector('#execution-rule-search');
 if(policySearch){
   const rows=[...document.querySelectorAll('.execution-rule')];
@@ -95,7 +98,8 @@ const style = 'body{font:16px system-ui,sans-serif;background:#f5f6f8;color:#182
 const projectStyle = '.project{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;margin:8px 0}.project-info{flex:1;min-width:0}.project-info strong{display:block;overflow-wrap:anywhere}.project-path{display:block;white-space:nowrap;overflow-x:auto;overflow-y:hidden;overflow-wrap:normal;margin:3px 0 0;font-size:14px;line-height:1.4}.project .actions{flex:none;flex-wrap:nowrap;gap:6px;margin:0}.project .actions button{white-space:nowrap;padding:8px;font-size:14px}.handle-result{flex:0 0 100%;min-width:0;font-size:14px}.handle-result code{white-space:pre-wrap;margin:6px 0}.handle-result [hidden]{display:none}.handle-result button{padding:5px 8px;font-size:14px}button:disabled{opacity:.6;cursor:wait}';
 const searchStyle = '.project[hidden]{display:none}.project-search{margin:14px 0}.project-search input{margin-top:6px}.project-search-status:not(:empty){display:block;margin-top:6px}';
 const policyStyle = '.execution-rule[hidden]{display:none}.execution-rule{padding:8px 10px;margin:8px 0}.execution-rule summary{cursor:pointer;display:flex;align-items:center;gap:8px}.execution-rule summary::before{content:"▸";color:#536274}.execution-rule[open] summary::before{content:"▾"}.execution-command{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;font:14px monospace}.execution-decision{white-space:nowrap;font-size:13px}.execution-policy textarea{width:100%;box-sizing:border-box;font:14px monospace;padding:8px;border:1px solid #bac4d1;border-radius:8px;resize:vertical}.execution-policy details{margin-top:10px}.execution-policy summary{cursor:pointer}.execution-policy form button{margin-top:4px}';
-const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+policyStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
+const guardianStyle='.guardian input[type=checkbox]{width:auto}.guardian-health-healthy{color:#19763a}.guardian-health-error{color:#a22424}.guardian-health-checking{color:#926312}.guardian-health-unknown,.guardian-health-disabled{color:#536274}.guardian [data-guardian-drag]{cursor:grab}.guardian details{margin:8px 0}.guardian article{padding:10px}.guardian .actions button{padding:6px 10px}';
+const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+policyStyle+guardianStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
 function send(res, status, body, headers = {}) {
   res.writeHead(status, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-"+scriptHash+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...headers});
   res.end(html(body));
@@ -169,7 +173,31 @@ function oauthSection(data,csrf) {
   }
   return body+'</section>';
 }
-function dashboard(data, session, grants, rules, oauth, policy) {
+function guardianSection(data,csrf) {
+  if(!data)return '';
+  const fields=id=>hidden('revision',data.revision)+hidden('id',id||'');
+  const check=(name,on,label)=>'<label><input type="checkbox" name="'+name+'"'+(on?' checked':'')+'> '+label+'</label>';
+  const input=(name,value,label,type='text')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+escape(value??'')+'"></label>';
+  const select=(name,options,value,label)=>'<label>'+label+'<select name="'+name+'">'+options.map(([k,v])=>'<option value="'+escape(k)+'"'+(k===value?' selected':'')+'>'+escape(v)+'</option>').join('')+'</select></label>';
+  const statuses={healthy:'\u6b63\u5e38',error:'\u5f02\u5e38',unknown:'\u672a\u68c0\u6d4b',checking:'\u68c0\u6d4b\u4e2d',disabled:'\u5df2\u505c\u7528'};
+  const providerFields=p=>fields(p.id)+input('name',p.name,'Provider')+input('base_url',p.base_url,'Base URL')+select('protocol',[['responses','Responses API'],['chat_completions','Chat Completions API']],p.protocol,'API')+input('api_key','','API Key ('+(p.has_key?'configured; blank keeps existing':'not configured')+')','password')+check('clear_key',false,'\u6e05\u9664 Key')+check('enabled',p.enabled,'\u542f\u7528');
+  const modelFields=m=>fields(m.id)+select('provider_id',data.providers.map(p=>[p.id,p.name]),m.provider_id,'Provider')+input('model',m.model,'Model ID')+select('reasoning_effort',['default','none','minimal','low','medium','high','xhigh','max'].map(x=>[x,x]),m.reasoning_effort,'\u601d\u8003\u7b49\u7ea7')+input('timeout_ms',m.timeout_ms,'\u8d85\u65f6 (ms)','number')+check('enabled',m.enabled,'\u542f\u7528');
+  let body='<section class="guardian"><h2>\u81ea\u52a8\u5ba1\u6279</h2>'+form('guardian_toggle',csrf,fields()+input('timeout_ms',data.timeout_ms,'Total timeout (ms)','number')+check('enabled',data.enabled,'\u542f\u7528\u81ea\u52a8\u5ba1\u6279'),'\u4fdd\u5b58')+
+    '<p class="muted">\u6309\u4f18\u5148\u7ea7\u4ece\u4e0a\u5230\u4e0b\u8c03\u7528\uff1b\u62d2\u7edd\u4e0d\u5207\u6362\u6a21\u578b\u3002</p>'+form('guardian_test',csrf,fields(),'\u5168\u90e8\u68c0\u6d4b');
+  for(const [i,m] of data.models.entries()){
+    const h=m.health||{},p=data.providers.find(p=>p.id===m.provider_id);
+    const controls=(i>0?form('guardian_model_move',csrf,fields(m.id)+hidden('direction','up'),'&#8593;'):'')+(i<data.models.length-1?form('guardian_model_move',csrf,fields(m.id)+hidden('direction','down'),'&#8595;'):'')+
+      (h.status!=='disabled'?form('guardian_test',csrf,fields(m.id),'\u68c0\u6d4b'):'');
+    body+='<article data-guardian-position="'+i+'"><strong draggable="true" data-guardian-drag>'+ (i+1)+'. '+escape(m.model)+'</strong> <span class="muted">'+escape(p?.name||'')+' / '+escape(m.reasoning_effort)+'</span><div>'+'<span class="guardian-health-'+escape(h.status||'unknown')+'">'+escape(statuses[h.status]||statuses.unknown)+'</span>'+(h.duration_ms!=null?' / '+h.duration_ms+' ms':'')+(h.last_error?' / '+escape(h.last_error):'')+'</div>'+
+      (h.last_success?'<small>\u6700\u8fd1\u6210\u529f: '+escape(new Date(h.last_success).toLocaleString('zh-CN'))+'</small>':'')+'<div class="actions">'+controls+'</div><form method="post" action="/" data-guardian-order hidden>'+hidden('csrf',csrf)+hidden('action','guardian_model_move')+fields(m.id)+hidden('position','')+'</form><details><summary>\u7f16\u8f91</summary>'+form('guardian_model_save',csrf,modelFields(m),'\u4fdd\u5b58')+form('guardian_model_delete',csrf,fields(m.id),'\u5220\u9664','','danger')+'</details></article>';
+  }
+  if(data.providers.length)body+='<details><summary>+ \u6dfb\u52a0\u6a21\u578b</summary>'+form('guardian_model_save',csrf,modelFields({enabled:true,reasoning_effort:'default',timeout_ms:90000}),'\u6dfb\u52a0')+'</details>';
+  body+='<h3>Providers</h3>';
+  for(const p of data.providers)body+='<details><summary>'+escape(p.name)+' / '+escape(p.protocol)+(p.enabled?'':' / \u5df2\u505c\u7528')+'</summary>'+form('guardian_provider_save',csrf,providerFields(p),'\u4fdd\u5b58')+form('guardian_provider_delete',csrf,fields(p.id),'\u5220\u9664','','danger')+'</details>';
+  return body+'<details><summary>+ \u6dfb\u52a0 Provider</summary>'+form('guardian_provider_save',csrf,providerFields({enabled:true,protocol:'responses'}),'\u6dfb\u52a0')+'</details></section>';
+}
+
+function dashboard(data, session, grants, rules, oauth, policy, guardian) {
   const flash = session.flash;
   session.flash = null;
   const registered = session.registered;
@@ -181,6 +209,7 @@ function dashboard(data, session, grants, rules, oauth, policy) {
   }
   body += fullAccessSection(grants, session.csrf);
   body += executionRulesSection(policy, session.csrf);
+  body += guardianSection(guardian,session.csrf);
   body += oauthSection(oauth,session.csrf);
   body += globalRulesSection(rules, session.csrf);
   body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small class="muted">各电脑内按最近活跃排序，刷新后更新顺序。</small><small id="project-search-status" class="project-search-status" role="status"></small></div>';
@@ -230,7 +259,7 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
           sessions.set(id,session);
           headers={'Set-Cookie':sessionCookie(id,secure,ttl/1000)};
         }
-        send(res,200,dashboard(await list(runtime),session,runtime.webFullAccess.list(),globalRules.read(),oauthOwner ? await oauthOwner('list').catch(()=>({error:true})) : null,runtime.codexPolicy?.readRules()),headers); return;
+        send(res,200,dashboard(await list(runtime),session,runtime.webFullAccess.list(),globalRules.read(),oauthOwner ? await oauthOwner('list').catch(()=>({error:true})) : null,runtime.codexPolicy?.readRules(),runtime.guardianReviewer?.view?.()),headers); return;
       }
       const params=await readForm(req);
       const action=params.get('action');
@@ -242,6 +271,16 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
           session.flash={message:'OAuth 操作已完成'};
         } catch {session.flash={error:'OAuth 操作失败'};}
         if(action==='oauth_copy'){send(res,503,'OAuth unavailable');return;}
+        redirect(res);return;
+      }
+      if (runtime.guardianReviewer && action?.startsWith('guardian_')) {
+        try {
+          if(action==='guardian_test') {
+            if(params.get('revision')!==runtime.guardianReviewer.store.view().revision)throw Error('Configuration changed; refresh page');
+            await runtime.guardianReviewer.test(params.get('id'));
+          } else runtime.guardianReviewer.store.change(params);
+          session.flash={message:'Guardian configuration / test updated'};
+        } catch(error) {session.flash={error:String(error?.message||error)};}
         redirect(res);return;
       }
       if (action === 'rules_save') {

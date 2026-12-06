@@ -2,17 +2,39 @@
   "version": 1,
   "controller": {
     "project_directory_hints": {
-      "example-worker": ["C:\\Users\\example\\Documents\\Projects", "C:\\Users\\example\\Documents\\ChatGPT"]
+      "example-worker": [
+        "C:\\Users\\example\\Documents\\Projects",
+        "C:\\Users\\example\\Documents\\ChatGPT"
+      ]
     },
     "guardian": {
       "enabled": false,
-      "model": "codex-auto-review",
-      "base_url": "http://127.0.0.1:8317/v1",
-      "api_key_config": null,
-      "timeout_ms": 90000,
+      "timeout_ms": 180000,
       "max_attempts": 2,
       "max_turns": 8,
-      "max_tool_calls": 16
+      "max_tool_calls": 16,
+      "providers": [
+        {
+          "id": "local-cpa",
+          "name": "CPA",
+          "base_url": "http://127.0.0.1:8317/v1",
+          "protocol": "responses",
+          "enabled": true,
+          "api_key": "",
+          "api_key_config": null,
+          "api_key_env": "CCM_GUARDIAN_API_KEY"
+        }
+      ],
+      "models": [
+        {
+          "id": "cpa-review",
+          "provider_id": "local-cpa",
+          "model": "codex-auto-review",
+          "enabled": true,
+          "reasoning_effort": "default",
+          "timeout_ms": 90000
+        }
+      ]
     },
     "env": {
       "CCM_SIDECAR_HOST": "127.0.0.1",

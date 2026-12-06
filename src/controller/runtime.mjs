@@ -173,6 +173,7 @@ export function createControllerRuntime(options = {}) {
         await workerHub.close();
       } finally {
         workerQuarantinePolicy.close();
+        guardianReviewer.close?.();
       }
     },
   };

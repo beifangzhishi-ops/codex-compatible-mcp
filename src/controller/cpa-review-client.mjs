@@ -5,9 +5,7 @@ const DEFAULT_MAX_TOOL_CALLS = 16;
 const DEFAULT_MAX_INPUT_BYTES = 2 * 1024 * 1024;
 
 function errorStatus(response, data) {
-  const description = data?.error?.message || data?.message || response.statusText;
-  const error = new Error('CPA Responses HTTP ' + response.status + ': ' +
-    String(description || 'unknown error').slice(0, 360));
+  const error = new Error('Reviewer HTTP ' + response.status);
   error.httpStatus = response.status;
   return error;
 }
@@ -47,10 +45,11 @@ export class CpaReviewClient {
     apiKey, model = 'codex-auto-review',
     baseUrl = 'http://127.0.0.1:8317/v1',
     fetchImpl = fetch, maxTurns = DEFAULT_MAX_TURNS,
-    maxToolCalls = DEFAULT_MAX_TOOL_CALLS, maxInputBytes = DEFAULT_MAX_INPUT_BYTES,
+    maxToolCalls = DEFAULT_MAX_TOOL_CALLS, maxInputBytes = DEFAULT_MAX_INPUT_BYTES, reasoningEffort = "default",
   } = {}) {
     this.apiKey = apiKey;
     this.model = model;
+    this.reasoningEffort = reasoningEffort;
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.fetchImpl = fetchImpl;
     this.maxTurns = maxTurns;
@@ -81,6 +80,7 @@ export class CpaReviewClient {
         body: JSON.stringify({
           model: this.model,
           store: true,
+          ...(this.reasoningEffort !== "default" ? { reasoning: { effort: this.reasoningEffort } } : {}),
           parallel_tool_calls: false,
           tools: requestTools,
           input: history,
@@ -100,6 +100,7 @@ export class CpaReviewClient {
       let data;
       try { data = await response.json(); } catch { data = {}; }
       if (!response.ok) throw errorStatus(response, data);
+      if (['failed','incomplete','cancelled'].includes(data.status)) throw new Error('Incomplete reviewer response');
       if (!Array.isArray(data.output)) throw new Error('CPA reviewer response lacks output');
       history.push(...data.output);
       const calls = data.output.filter((item) => item?.type === 'function_call');
@@ -145,5 +146,52 @@ export class CpaReviewClient {
       }
     }
     throw new Error('Guardian turn limit exceeded');
+  }
+}
+
+// Chat Completions uses assistant tool_calls and tool messages instead of Responses items.
+export class ChatReviewClient extends CpaReviewClient {
+  async complete({ instructions, prompt, schema=null, tools=[], invokeTool, signal }) {
+    if (!this.apiKey) throw Error('Reviewer API key is not configured');
+    const history=[{role:'system',content:instructions},{role:'user',content:prompt}];
+    const allowed=new Set(tools.map(t=>t.name)), seen=new Set();
+    let toolCalls=0;
+    for(let round=0;round<this.maxTurns;round++) {
+      if(signal?.aborted) throw signal.reason;
+      if(Buffer.byteLength(JSON.stringify(history),'utf8')>this.maxInputBytes) throw Error('Guardian reviewer input budget exceeded');
+      const response=await this.fetchImpl(this.baseUrl+'/chat/completions',{
+        method:'POST',headers:{Authorization:'Bearer '+this.apiKey,'Content-Type':'application/json'},signal,
+        body:JSON.stringify({model:this.model,messages:history,tools:tools.map(({type,...fn})=>({type:'function',function:fn})),tool_choice:'auto',
+          ...(this.reasoningEffort && this.reasoningEffort!=='default'?{reasoning_effort:this.reasoningEffort}:{}),
+          ...(schema?{response_format:{type:'json_object'}}:{})})
+      });
+      let data; try{data=await response.json();}catch{data={};}
+      if(!response.ok) throw errorStatus(response,data);
+      const message=data.choices?.[0]?.message;
+      if(!message || data.choices[0].finish_reason==='length' || message.refusal) throw Error('Incomplete reviewer response');
+      const calls=message.tool_calls||[];
+      if(!calls.length) {
+        if(typeof message.content!=='string'||!message.content.trim()) throw Error('Reviewer returned no final message');
+        return {text:message.content,rounds:round+1,toolCalls};
+      }
+      history.push({role:'assistant',content:message.content??null,tool_calls:calls,...(message.reasoning_content?{reasoning_content:message.reasoning_content}:{})});
+      for(const call of calls) {
+        const name=call.function?.name;
+        if(++toolCalls>this.maxToolCalls || !call.id || seen.has(call.id)||!allowed.has(name)) throw Error('Invalid reviewer tool call');
+        seen.add(call.id);
+        let args,result;
+        try{args=JSON.parse(call.function.arguments||'{}');if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Invalid tool arguments');}
+        catch(error){result=toolErrorResult(error);}
+        if(result===undefined) {
+          try{result=await abortableToolResult(invokeTool(name,args,{signal}),signal);}
+          catch(error){if(signal?.aborted)throw error;result=toolErrorResult(error);}
+        }
+        if(Array.isArray(result)) {
+          const parts=result.map(p=>p.type==='input_image'?{type:'image_url',image_url:{url:p.image_url}}:{type:'text',text:String(p.text||'')});
+          history.push({role:'tool',tool_call_id:call.id,content:parts});
+        } else history.push({role:'tool',tool_call_id:call.id,content:String(result).slice(0,20000)});
+      }
+    }
+    throw Error('Guardian turn limit exceeded');
   }
 }
