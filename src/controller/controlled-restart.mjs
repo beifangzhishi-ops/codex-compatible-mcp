@@ -112,6 +112,6 @@ export class ControlledRestart {
       return this.#restartWorker(environmentId);
     }
     return { accepted: true, component, environment_id: environmentId,
-      message: 'Restart requested. Verify reconnection and health before reporting completion.' };
+      message: 'Restart accepted, not yet complete. CCM tools may temporarily fail during the Controller restart. Continue retrying list_workers for up to 180 seconds; temporary connection failures are expected and must not end the turn. Confirm the Workers reconnect with state=normal and updated connected_at values, then verify Controller/OAuth health before reporting completion. Do not issue another restart merely because a health check fails during recovery.' };
   }
 }
