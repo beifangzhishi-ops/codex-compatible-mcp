@@ -18,7 +18,7 @@ import { WorkerQuarantinePolicy } from './worker-quarantine-policy.mjs';
 import { ControlledRestart } from './controlled-restart.mjs';
 import { TransferTaskManager } from './transfer-task-manager.mjs';
 import { ApprovalReceiptStore } from './approval-receipt-store.mjs';
-import { VerificationInputManager } from './verification-input-manager.mjs';
+import { UserInputManager } from './user-input-manager.mjs';
 import { WebFullAccess } from './web-full-access.mjs';
 import { GuardianReviewer } from './guardian-reviewer.mjs';
 import { GlobalRules } from './global-rules.mjs';
@@ -98,8 +98,8 @@ export function createControllerRuntime(options = {}) {
     webFullAccess,
     guardianReviewer,
   });
-  const verificationInputManager = options.verificationInputManager ||
-    new VerificationInputManager({ processManager });
+  const userInputManager = options.userInputManager ||
+    new UserInputManager({ processManager });
   const fileService = options.fileService || new RemoteFileService({
     environmentRegistry,
     workerHub,
@@ -145,7 +145,7 @@ export function createControllerRuntime(options = {}) {
     audit,
     workspaceHandleManager,
     processManager,
-    verificationInputManager,
+    userInputManager,
     fileService,
     transferTaskManager,
     fileTransferStore,
@@ -163,7 +163,7 @@ export function createControllerRuntime(options = {}) {
     },
     async close() {
       try {
-        verificationInputManager.close();
+        userInputManager.close();
         await transferTaskManager.close();
         await processManager.close();
         fileTransferStore.close();

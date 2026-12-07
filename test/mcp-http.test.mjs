@@ -134,8 +134,8 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     for(const name of ['list_projects','select_workspace','register_workspace','unregister_workspace']) assert.ok(!names.includes(name));
     assert.match(toolDescription('exec_command'), /Reuse thread_id for routing and session ownership/);
     assert.match(toolDescription('write_stdin'), /Empty chars polls are read-only/);
-    assert.match(toolDescription('request_verification_input'), /automatic code-free follow-up/);
-    assert.match(toolDescription('request_verification_input'), /Do NOT inspect or request the code/);
+    assert.match(toolDescription('request_user_input'), /automatic value-free follow-up/);
+    assert.match(toolDescription('request_user_input'), /Do NOT inspect or request the submitted value/);
     assert.match(toolDescription('exec_command'), /full_access_grant_id supplied by the owner/);
     assert.match(toolDescription('plan_patch'), /implementation authorization/);
     assert.match(toolDescription('plan_patch'), /Summarize, do not paste the Plan/);
@@ -176,7 +176,7 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     assert.deepEqual(receiveFileTool._meta?.['openai/fileParams'], ['file']);
     assert.deepEqual(receiveFileTool.inputSchema.properties.file.required, ['download_url','file_id']);
     assert.equal(receiveFileTool.inputSchema.properties.file.additionalProperties, false);
-    for (const name of ['resolve_pending_action','get_approval_status','submit_verification_input','get_verification_input_status']) {
+    for (const name of ['resolve_pending_action','get_approval_status','submit_user_input','get_user_input_status']) {
       assert.deepEqual(listed.tools.find((tool) => tool.name === name)?._meta?.ui?.visibility, ['app']);
     }
     assert.equal(listed.tools.find((tool) => tool.name === 'request_approval')?._meta?.ui?.resourceUri, APPROVAL_UI_URI);

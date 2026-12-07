@@ -1,7 +1,7 @@
 import * as z from 'zod/v4';
 import { withWorkspacePermissions } from './permission-context.mjs';
 import { APPROVAL_UI_URI } from '../ui/approval-app.mjs';
-import { VERIFICATION_INPUT_UI_URI } from '../ui/verification-input-app.mjs';
+import { USER_INPUT_UI_URI } from '../ui/user-input-app.mjs';
 
 const UNIFIED_EXEC_OUTPUT_SCHEMA = {
   chunk_id: z.string().optional(),
@@ -243,29 +243,29 @@ function toolError(error) {
 
 export function registerCoreTools(registry, runtime) {
   registry.register({
-    name: 'request_verification_input',
+    name: 'request_user_input',
     provider: 'ccm-core',
 
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     mcpMeta: {
-      ui: { resourceUri: VERIFICATION_INPUT_UI_URI, visibility: ['model', 'app'] },
-      'ui/resourceUri': VERIFICATION_INPUT_UI_URI,
-      'openai/outputTemplate': VERIFICATION_INPUT_UI_URI,
+      ui: { resourceUri: USER_INPUT_UI_URI, visibility: ['model', 'app'] },
+      'ui/resourceUri': USER_INPUT_UI_URI,
+      'openai/outputTemplate': USER_INPUT_UI_URI,
       'openai/widgetAccessible': true,
     },
-    tags: ['verification', 'input', 'ui', 'session'],
+    tags: ['user-input', 'input', 'ui', 'session'],
     description: [
-      "Show a verification card only for a live tty=true process waiting for a code; pass its thread_id and session_id. Never ask for the code in chat or put it in exec_command/write_stdin.",
-      "The App submits the code directly. Wait for its automatic code-free follow-up; on that follow-up, assume the code has been submitted and continue the task. Do NOT inspect or request the code, check card/status, or poll specifically to verify entry. Show another card only after an explicit invalid-code result from ordinary task execution.",
+      "Show a user input card for a live tty=true process waiting for input; pass its thread_id and session_id. The masked single-line field accepts ordinary text and sensitive values (1-256 characters). Input is submitted directly to the bound session, not through chat or model-generated tool arguments.",
+      "Wait for its automatic value-free follow-up; on that follow-up, resume the original task. Do NOT inspect or request the submitted value. Request another card when ordinary task execution indicates the live process needs further input.",
     ].join('\n\n'),
     inputSchema: {
       workspace_handle: z.string().uuid().describe('Workspace handle that owns the live session.'),
       session_id: z.number().int().describe('Live public session_id returned by exec_command.'),
-      label: z.string().min(1).max(100).optional().describe('Short purpose displayed above the code field. Defaults to Verification code.'),
+      label: z.string().min(1).max(100).optional().describe('Short purpose displayed above the input field. Defaults to User input.'),
     },
     handler: async (args, context) => {
       try {
-        const prepared = runtime.verificationInputManager.create({
+        const prepared = runtime.userInputManager.create({
           workspaceHandle: args.workspace_handle,
           sessionId: args.session_id,
           label: args.label,
@@ -273,11 +273,11 @@ export function registerCoreTools(registry, runtime) {
         });
         return {
           content: [{ type: 'text', text:
-            'CCM verification input card is ready for the live process session. ' +
-            'The user submits directly in the card; do not request or transmit the code in model tool arguments. ' +
-            'Wait for the card\'s automatic code-free continuation after the user clicks Submit. ' +
-            'Then assume verification input was submitted and continue the original task without checking the code or its submission status. ' +
-            'If ordinary task execution later reports an invalid code, request another card for the live session.' }],
+            'CCM user input card is ready for the live process session. ' +
+            'The user submits directly in the card; the value is not part of the model tool arguments. ' +
+            'Wait for the card\'s automatic value-free continuation after the user clicks Submit. ' +
+            'Then resume the original task without inspecting the submitted value. ' +
+            'If ordinary task execution indicates further input is needed, request another card for the live session.' }],
           structuredContent: prepared,
         };
       } catch (error) {
@@ -287,17 +287,17 @@ export function registerCoreTools(registry, runtime) {
   });
 
   registry.register({
-    name: 'get_verification_input_status',
+    name: 'get_user_input_status',
     provider: 'ccm-core',
 
     mcpMeta: { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    tags: ['verification', 'status', 'app-only'],
-    description: 'App-only read of a CCM verification-input card state; never returns input content.',
+    tags: ['user-input', 'status', 'app-only'],
+    description: 'App-only read of a CCM user-input card state; never returns input content.',
     inputSchema: { request_id: z.string().uuid() },
     handler: async (args, context) => {
       try {
-        return jsonResult(runtime.verificationInputManager.status(args.request_id, {
+        return jsonResult(runtime.userInputManager.status(args.request_id, {
           hostSession: context?.extra?._meta?.['openai/session'] || null,
         }));
       } catch (error) {
@@ -307,26 +307,26 @@ export function registerCoreTools(registry, runtime) {
   });
 
   registry.register({
-    name: 'submit_verification_input',
+    name: 'submit_user_input',
     provider: 'ccm-core',
 
     mcpMeta: { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-    tags: ['verification', 'input', 'app-only'],
-    description: 'App-only delivery of verification input to the live process session bound to the card. The response never contains the value or process stdout.',
+    tags: ['user-input', 'input', 'app-only'],
+    description: 'App-only delivery of user input to the live process session bound to the card. The response never contains the value or process stdout.',
     inputSchema: {
       request_id: z.string().uuid(),
       value: z.string().min(1).max(256),
     },
     handler: async (args, context) => {
       try {
-        return jsonResult(await runtime.verificationInputManager.submit(
+        return jsonResult(await runtime.userInputManager.submit(
           args.request_id, args.value, {
             hostSession: context?.extra?._meta?.['openai/session'] || null,
           },
         ));
       } catch {
-        return toolError(new Error('CCM verification input could not be delivered.'));
+        return toolError(new Error('CCM user input could not be delivered.'));
       }
     },
   });

@@ -1,18 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { VerificationInputManager } from '../src/controller/verification-input-manager.mjs';
+import { UserInputManager } from '../src/controller/user-input-manager.mjs';
 import {
-  VERIFICATION_INPUT_UI_HTML,
-  VERIFICATION_INPUT_UI_URI,
-} from '../src/ui/verification-input-app.mjs';
+  USER_INPUT_UI_HTML,
+  USER_INPUT_UI_URI,
+} from '../src/ui/user-input-app.mjs';
 import { registerCoreTools } from '../src/tools/core-tools.mjs';
 import { ToolRegistry } from '../src/tools/tool-registry.mjs';
 import { RemoteProcessManager } from '../src/runtime/remote-process-manager.mjs';
 
 const HANDLE = '00000000-0000-4000-8000-000000000001';
 const SESSION_ID = 1005;
-const EXAMPLE = 'TEST_VALUE_NOT_AN_OTP';
+const EXAMPLE = 'TEST_INPUT_VALUE';
 
 function fixture() {
   let live = true;
@@ -26,16 +26,16 @@ function fixture() {
       workspace_handle: HANDLE,
       tty: true,
     } : null,
-    writeVerificationInput: async (args) => {
+    writeUserInput: async (args) => {
       calls.push(args);
       return { session_running: true };
     },
   };
-  const manager = new VerificationInputManager({ processManager });
+  const manager = new UserInputManager({ processManager });
   return { manager, processManager, getCalls: () => calls, setLive: (x) => { live = x; } };
 }
 
-test('verification input is routed only to the owning live process and never returned', async () => {
+test('user input is routed only to the owning live process and never returned', async () => {
   const { manager, getCalls, setLive } = fixture();
   assert.throws(() => manager.create({
     workspaceHandle: '00000000-0000-4000-8000-000000000002',
@@ -76,7 +76,7 @@ test('verification input is routed only to the owning live process and never ret
 test('uncertain delivery cannot be retried automatically or expose input in error', async () => {
   const { manager, processManager } = fixture();
   let count = 0;
-  processManager.writeVerificationInput = async () => {
+  processManager.writeUserInput = async () => {
     count++;
     throw new Error('Unexpected echo: ' + EXAMPLE);
   };
@@ -88,7 +88,7 @@ test('uncertain delivery cannot be retried automatically or expose input in erro
   assert.equal(count, 1);
 });
 
-test('verification cards require a PTY session', () => {
+test('input cards require a PTY session', () => {
   const { manager, processManager } = fixture();
   const metadata = processManager.sessionMetadata(SESSION_ID);
   processManager.sessionMetadata = () => ({ ...metadata, tty: false });
@@ -115,9 +115,9 @@ test('Worker echo is masked in both the immediate input and subsequent model pol
     workspaceHandle: HANDLE,
     workspace: { workspace_handle: HANDLE },
     tty: true,
-    verificationEchoes: [],
+    userInputEchoes: [],
   });
-  const result = await processManager.writeVerificationInput({
+  const result = await processManager.writeUserInput({
     session_id: SESSION_ID, workspace_handle: HANDLE, value: EXAMPLE,
   });
   assert.deepEqual(result, { session_running: true });
@@ -126,14 +126,14 @@ test('Worker echo is masked in both the immediate input and subsequent model pol
     session_id: SESSION_ID, workspace_handle: HANDLE, chars: '',
   });
   assert.equal(poll.output.includes(EXAMPLE), false);
-  assert.match(poll.output, /\[verification input\]/);
+  assert.match(poll.output, /\[user input\]/);
   await processManager.close();
 });
 
-test('verification card delivers value via app-only call, but context and chat never contain it', async () => {
-  const script = VERIFICATION_INPUT_UI_HTML.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
+test('input card delivers value via app-only call, but context and chat never contain it', async () => {
+  const script = USER_INPUT_UI_HTML.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
-  assert.equal(VERIFICATION_INPUT_UI_URI, 'ui://ccm/verification-input-v1.html');
+  assert.equal(USER_INPUT_UI_URI, 'ui://ccm/user-input-v1.html');
   const handlers = new Map();
   const calls = [];
   const elements = new Map();
@@ -159,7 +159,7 @@ test('verification card delivers value via app-only call, but context and chat n
       : message.method === 'tools/call'
         ? { structuredContent: {
             ...card,
-            state: message.params.name === 'submit_verification_input' ? 'delivered' : 'pending',
+            state: message.params.name === 'submit_user_input' ? 'delivered' : 'pending',
           } }
         : {};
     queueMicrotask(() => {
@@ -186,39 +186,39 @@ test('verification card delivers value via app-only call, but context and chat n
     }
     assert.fail('Timed out waiting for MCP App call');
   }
-  await until(() => calls.some((c) => c.params?.name === 'get_verification_input_status'));
+  await until(() => calls.some((c) => c.params?.name === 'get_user_input_status'));
   elements.get('value').value = EXAMPLE;
   handlers.get('value:input')();
   handlers.get('form:submit')({ preventDefault() {} });
   await until(() => calls.some((c) => c.method === 'ui/message'));
   const continuation = calls.find((c) => c.method === 'ui/message');
-  assert.match(continuation.params.content[0].text, /I submitted the verification input through the CCM card/);
-  assert.match(continuation.params.content[0].text, /without checking the code or its submission status/);
-  const submit = calls.filter((c) => c.params?.name === 'submit_verification_input');
+  assert.match(continuation.params.content[0].text, /I submitted the user input through the CCM card/);
+  assert.match(continuation.params.content[0].text, /without inspecting the submitted value/);
+  const submit = calls.filter((c) => c.params?.name === 'submit_user_input');
   assert.equal(submit.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(submit[0].params.arguments)), {
     request_id: card.request_id, value: EXAMPLE,
   });
   assert.equal(elements.get('value').value, '');
   for (const call of calls.filter((c) =>
-    c.method !== 'tools/call' || c.params?.name !== 'submit_verification_input')) {
+    c.method !== 'tools/call' || c.params?.name !== 'submit_user_input')) {
     assert.equal(JSON.stringify(call).includes(EXAMPLE), false);
   }
   assert.equal(elements.get('form').hidden, true);
 });
 
-test('verification tool metadata hides submitted values from the model-facing surface', async () => {
+test('user input tool metadata hides submitted values from the model-facing surface', async () => {
   const { manager } = fixture();
-  const registry = registerCoreTools(new ToolRegistry(), { verificationInputManager: manager });
-  const request = await registry.get('request_verification_input').handler({
+  const registry = registerCoreTools(new ToolRegistry(), { userInputManager: manager });
+  const request = await registry.get('request_user_input').handler({
     workspace_handle: HANDLE, session_id: SESSION_ID,
   });
   assert.equal(request.structuredContent.state, 'pending');
-  assert.match(request.content[0].text, /Wait for the card's automatic code-free continuation/);
-  assert.match(registry.get('request_verification_input').description, /on that follow-up, assume the code has been submitted/);
-  const submitTool = registry.get('submit_verification_input');
+  assert.match(request.content[0].text, /Wait for the card's automatic value-free continuation/);
+  assert.match(registry.get('request_user_input').description, /on that follow-up, resume the original task/);
+  const submitTool = registry.get('submit_user_input');
   assert.deepEqual(submitTool.mcpMeta.ui.visibility, ['app']);
-  assert.deepEqual(registry.get('get_verification_input_status').mcpMeta.ui.visibility, ['app']);
+  assert.deepEqual(registry.get('get_user_input_status').mcpMeta.ui.visibility, ['app']);
   const response = await submitTool.handler({
     request_id: request.structuredContent.request_id, value: EXAMPLE,
   });

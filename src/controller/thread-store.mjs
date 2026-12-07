@@ -11,12 +11,12 @@ export const currentThreadId = () => scope.getStore()?.threadId;
 export const inThread = (threadId, callback) => scope.run({ threadId }, callback);
 
 // Store complete tool payloads, excluding protocol/card secrets and ephemeral
-// authorization credentials. Never log the verification input itself.
+// authorization credentials. Never log the user input itself.
 export function logPayload(value, tool = '') {
   return JSON.parse(JSON.stringify(value ?? null, (key, item) => {
     if (['approval_nonce', 'full_access_grant_id', 'verification_nonce'].includes(key) ||
         (tool === 'import_chatgpt_file' && key === 'download_url') ||
-        (tool === 'submit_verification_input' && key === 'value')) return '[redacted]';
+        (tool === 'submit_user_input' && key === 'value')) return '[redacted]';
     return item;
   }));
 }

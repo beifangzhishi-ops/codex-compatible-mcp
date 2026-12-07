@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import { currentThreadId, inThread, logPayload } from './thread-store.mjs';
 import { isReviewerTool } from './guardian-tool-context.mjs';
 
-const SESSION_TOOLS = new Set(['write_stdin', 'request_verification_input']);
+const SESSION_TOOLS = new Set(['write_stdin', 'request_user_input']);
 const CONTEXT_TOOLS = new Set(['exec_command', 'apply_patch', 'view_image', 'import_chatgpt_file', 'publish']);
 const THREAD_PARAM = z.string().uuid().optional().describe('Reuse the returned CCM thread_id; omit only to start a new thread.');
 

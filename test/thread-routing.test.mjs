@@ -76,21 +76,21 @@ test('thread routing, cross-worker overrides, process ownership, full logs and r
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test('App calls join original thread and redact verification input and approval secrets', async () => {
+test('App calls join original thread and redact user input and approval secrets', async () => {
   const store = new ThreadStore();
   const manager = { threadStore: store };
   const registry = new ToolRegistry({ threadStore: store, workspaceHandleManager: manager });
   const request = randomUUID();
   registry.register({ name: 'request_card', inputSchema: {}, handler: async () => ({ content: [{ type: 'text', text: 'card' }], structuredContent: { request_id: request }, _meta: { approval_nonce: 'secret-nonce' } }) });
-  registry.register({ name: 'submit_verification_input', inputSchema: { request_id: z.string(), value: z.string() }, mcpMeta: { ui: { visibility: ['app'] } }, handler: async () => ({ content: [{ type: 'text', text: 'delivered' }] }) });
+  registry.register({ name: 'submit_user_input', inputSchema: { request_id: z.string(), value: z.string() }, mcpMeta: { ui: { visibility: ['app'] } }, handler: async () => ({ content: [{ type: 'text', text: 'delivered' }] }) });
   const card = await registry.get('request_card').handler({});
   const id = card.structuredContent.thread_id;
-  const submitted = await registry.get('submit_verification_input').handler({ request_id: request, value: 'secret-verification-code' });
+  const submitted = await registry.get('submit_user_input').handler({ request_id: request, value: 'private-input-example' });
   assert.equal(submitted.structuredContent.thread_id, id);
   assert.equal(submitted.structuredContent.thread_announcement, undefined);
   assert.equal(store.threads.size, 1);
   const log = JSON.stringify(store.read(id));
-  assert.doesNotMatch(log, /secret-nonce|secret-verification-code/);
+  assert.doesNotMatch(log, /secret-nonce|private-input-example/);
   assert.match(log, /\[redacted\]/);
 });
 

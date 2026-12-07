@@ -1,8 +1,8 @@
-export const VERIFICATION_INPUT_UI_URI = 'ui://ccm/verification-input-v1.html';
+export const USER_INPUT_UI_URI = 'ui://ccm/user-input-v1.html';
 
 // Only App-only tool calls receive the input value. The card never writes it
 // to model context, widgetState, or a follow-up chat message.
-export const VERIFICATION_INPUT_UI_HTML = String.raw`<!doctype html>
+export const USER_INPUT_UI_HTML = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -22,12 +22,12 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
 </head>
 <body>
 <div id="card" hidden>
-  <div id="title">CCM verification input</div><div id="target"></div>
+  <div id="title">CCM user input</div><div id="target"></div>
   <form id="form">
-    <input id="value" type="password" autocomplete="one-time-code" maxlength="256" placeholder="Enter verification code" aria-label="Verification code">
+    <input id="value" type="password" autocomplete="off" maxlength="256" placeholder="Enter input" aria-label="User input">
     <div id="actions"><button id="send" type="submit" disabled>Send to CCM</button></div>
   </form>
-  <div id="status" role="status">Enter the code here, not in the chat.</div>
+  <div id="status" role="status">Enter your input here.</div>
 </div>
 <script>
 (() => {
@@ -60,7 +60,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
     if (current?.request_id !== value.request_id) continued = false;
     current = value;
     card.hidden = false;
-    title.textContent = value.label || 'CCM verification input';
+    title.textContent = value.label || 'CCM user input';
     target.textContent = (value.environment_id || 'CCM') + ' / ' +
       (value.workspace_id || '') + ' · session ' + value.session_id;
     form.hidden = value.state !== 'pending';
@@ -71,7 +71,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
       value.state === 'unknown' ? 'Delivery unconfirmed; this card cannot resend.' :
       value.state === 'sending' ? 'Submitting to CCM…' :
       value.state === 'unavailable' ? 'CCM session no longer available.' :
-      'Enter the code here, not in the chat.';
+      'Enter your input here.';
     try { window.openai?.notifyIntrinsicHeight?.(); } catch {}
   }
   async function refresh() {
@@ -79,7 +79,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
     const id = current.request_id;
     try {
       const reply = await request('tools/call', {
-        name: 'get_verification_input_status', arguments: { request_id: id }
+        name: 'get_user_input_status', arguments: { request_id: id }
       }, 12000);
       if (current?.request_id !== id || current.state === 'delivered' ||
           current.state === 'unknown' || current.state === 'unavailable') return;
@@ -101,7 +101,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
           : 'The process session status is not available.';
       await request('ui/update-model-context', {
         content: [{ type: 'text',
-          text: 'Verification input was delivered directly to the CCM process session. ' +
+          text: 'User input was delivered directly to the CCM process session. ' +
             processStatus + ' The input value is not in model context.' +
             (current?.thread_id ? ' Thread ID: ' + current.thread_id + '; session ID: ' + current.session_id + '.' : '') }]
       }, 10000);
@@ -109,7 +109,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
       status.textContent += ' Send a chat message to continue.';
       return;
     }
-    const prompt = 'I submitted the verification input through the CCM card. Treat it as submitted and continue the original task without checking the code or its submission status. If the task later reports that the code is invalid, show another input card instead of reading or requesting the code in chat.';
+    const prompt = 'I submitted the user input through the CCM card. Continue the original task without inspecting the submitted value. If the live process needs further input, show another input card.';
     try {
       const reply = await request('ui/message', {
         role: 'user', content: [{ type: 'text', text: prompt }]
@@ -136,7 +136,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
     status.textContent = 'Submitting to CCM…';
     try {
       const reply = await request('tools/call', {
-        name: 'submit_verification_input',
+        name: 'submit_user_input',
         arguments: { request_id: id, value }
       }, 120000);
       if (reply?.isError || !reply?.structuredContent) throw Error('Unavailable');
@@ -178,7 +178,7 @@ body { margin: 0; padding: 2px; font: 13px/1.45 system-ui,sans-serif; }
     try {
       await request('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'ccm-verification-input', version: '1.0.0' },
+        appInfo: { name: 'ccm-user-input', version: '1.0.0' },
         appCapabilities: {}
       }, 5000);
       initialized = true;

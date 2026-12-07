@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
-// Only routing metadata lives here. Verification input is handed straight to
+// Only routing metadata lives here. User input is handed straight to
 // the live Worker session and is never recorded on the request.
-export class VerificationInputManager {
+export class UserInputManager {
   constructor({ processManager }) {
     this.processManager = processManager;
     this.requests = new Map();
@@ -18,10 +18,10 @@ export class VerificationInputManager {
   #get(requestId, hostSession = null) {
     this.#prune();
     const request = this.requests.get(requestId);
-    if (!request) throw new Error('Verification input card is no longer available.');
+    if (!request) throw new Error('User input card is no longer available.');
     if (request.hostSession && hostSession &&
         request.hostSession !== hostSession) {
-      throw new Error('Verification input card belongs to another Host session.');
+      throw new Error('User input card belongs to another Host session.');
     }
     return request;
   }
@@ -40,7 +40,7 @@ export class VerificationInputManager {
     };
   }
 
-  create({ workspaceHandle, sessionId, label = 'Verification code', hostSession = null }) {
+  create({ workspaceHandle, sessionId, label = 'User input', hostSession = null }) {
     this.#prune();
     const session = this.processManager.sessionMetadata(sessionId);
     if (!session || session.workspace_handle !== workspaceHandle ||
@@ -85,7 +85,7 @@ export class VerificationInputManager {
     // input twice. On an uncertain delivery, require a fresh user request.
     request.state = 'sending';
     try {
-      const result = await this.processManager.writeVerificationInput({
+      const result = await this.processManager.writeUserInput({
         session_id: request.sessionId,
         workspace_handle: request.workspaceHandle,
         value,

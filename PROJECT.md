@@ -26,7 +26,7 @@ Read `AGENTS.md` before work. Outside Host-specific integration, use the actual 
 - Adding, renaming, or changing a tool requires deploying the Controller and refreshing Host tool definitions; newly registered tools do not appear in an already initialized server instance without refresh.
 - The Host can orchestrate multiple calls in Code Mode or by its own mechanisms, without CCM implementing another orchestration engine.
 - ChatGPT's native attachment binding is expressed through the specific tool's `openai/fileParams` metadata.
-- App-only approval/verification reads, submissions, and results have independent MCP App visibility constraints. Sensitive verification input is never carried in model-generated arguments.
+- App-only approval/input reads, submissions, and results have independent MCP App visibility constraints. User input, including sensitive values, is delivered through the App rather than model-generated arguments.
 - Client behavior and incompatibilities are documented in `README.md`. In particular, Host-side long process polling needs real-client acceptance testing; CCM does not promise reliability beyond the MCP results it actually returns.
 
 ## Development and acceptance

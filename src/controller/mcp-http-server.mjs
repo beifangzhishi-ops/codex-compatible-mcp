@@ -23,9 +23,9 @@ import {
   PREVIOUS_APPROVAL_UI_URI,
 } from '../ui/approval-app.mjs';
 import {
-  VERIFICATION_INPUT_UI_HTML,
-  VERIFICATION_INPUT_UI_URI,
-} from '../ui/verification-input-app.mjs';
+  USER_INPUT_UI_HTML,
+  USER_INPUT_UI_URI,
+} from '../ui/user-input-app.mjs';
 
 function createProtocolServer(
   toolRegistry,
@@ -97,18 +97,18 @@ function createProtocolServer(
   );
 
   server.registerResource(
-    'ccm-verification-input-ui',
-    VERIFICATION_INPUT_UI_URI,
+    'ccm-user-input-ui',
+    USER_INPUT_UI_URI,
     {
-      title: 'CCM verification input',
-      description: 'User-entered verification input delivered to a live CCM session.',
+      title: 'CCM user input',
+      description: 'User-entered user input delivered to a live CCM session.',
       mimeType: 'text/html;profile=mcp-app',
     },
     async () => ({
       contents: [{
-        uri: VERIFICATION_INPUT_UI_URI,
+        uri: USER_INPUT_UI_URI,
         mimeType: 'text/html;profile=mcp-app',
-        text: VERIFICATION_INPUT_UI_HTML,
+        text: USER_INPUT_UI_HTML,
         _meta: { ui: { prefersBorder: true } },
       }],
     }),

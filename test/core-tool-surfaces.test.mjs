@@ -245,12 +245,12 @@ test('only Worker discovery and execution are model-facing', async () => {
     'apply_patch',
     'exec_command',
     'get_approval_status',
-    'get_verification_input_status',
+    'get_user_input_status',
     'list_workers',
     'request_approval',
-    'request_verification_input',
+    'request_user_input',
     'resolve_pending_action',
-    'submit_verification_input',
+    'submit_user_input',
     'view_image',
     'write_stdin',
   ]);
@@ -258,12 +258,12 @@ test('only Worker discovery and execution are model-facing', async () => {
     registry.get('resolve_pending_action').mcpMeta.ui.visibility,
     ['app'],
   );
-  for (const name of ['get_verification_input_status', 'submit_verification_input']) {
+  for (const name of ['get_user_input_status', 'submit_user_input']) {
     assert.deepEqual(registry.get(name).mcpMeta.ui.visibility, ['app']);
   }
   assert.equal(
-    registry.get('request_verification_input').mcpMeta.ui.resourceUri,
-    'ui://ccm/verification-input-v1.html',
+    registry.get('request_user_input').mcpMeta.ui.resourceUri,
+    'ui://ccm/user-input-v1.html',
   );
   assert.match(
     registry.get('list_workers').description,
@@ -309,8 +309,8 @@ test('only Worker discovery and execution are model-facing', async () => {
     /explicitly select a registered workspace_handle/i,
   );
 
-  assert.match(registry.get('request_verification_input').description, /wait for its automatic code-free follow-up/i);
-  assert.match(registry.get('request_verification_input').description, /Do NOT inspect or request the code/i);
+  assert.match(registry.get('request_user_input').description, /wait for its automatic value-free follow-up/i);
+  assert.match(registry.get('request_user_input').description, /Do NOT inspect or request the submitted value/i);
   assert.deepEqual(
     Object.keys(registry.get('request_approval').inputSchema),
     ['approval_id'],

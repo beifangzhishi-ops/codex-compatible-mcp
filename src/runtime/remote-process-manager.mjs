@@ -86,7 +86,7 @@ export class RemoteProcessManager {
         operationId,
         tty,
         executionProfile,
-        verificationEchoes: [],
+        userInputEchoes: [],
       });
       this.#emit('session_created', {
         operation_id: operationId || undefined,
@@ -929,13 +929,13 @@ export class RemoteProcessManager {
       );
     }
     // Short-lived echo masking applies to later ordinary model polls too.
-    session.verificationEchoes = (session.verificationEchoes || [])
+    session.userInputEchoes = (session.userInputEchoes || [])
       .filter((entry) => entry.expiresAt > Date.now());
     if (typeof result?.output === 'string') {
-      for (const entry of session.verificationEchoes) {
+      for (const entry of session.userInputEchoes) {
         result = {
           ...result,
-          output: result.output.replaceAll(entry.value, '[verification input]'),
+          output: result.output.replaceAll(entry.value, '[user input]'),
         };
       }
     }
@@ -973,7 +973,7 @@ export class RemoteProcessManager {
     };
   }
 
-  async writeVerificationInput({ session_id, workspace_handle, value }) {
+  async writeUserInput({ session_id, workspace_handle, value }) {
     const session = this.sessions.get(session_id);
     if (!session || session.workspaceHandle !== workspace_handle) {
       throw new Error('Unknown or mismatched live CCM process session.');
@@ -982,16 +982,16 @@ export class RemoteProcessManager {
       throw new Error('stdin is closed for this session; rerun exec_command with tty=true to keep stdin open');
     }
     // Nothing is written to the audit log, disk, or model tool result.
-    // Keep an in-memory echo mask briefly in case the PTY repeats the code
+    // Keep an in-memory echo mask briefly in case the PTY repeats the input
     // in a subsequent output chunk.
     const echo = {
       value,
       expiresAt: Date.now() + 2 * 60 * 1000,
     };
-    session.verificationEchoes.push(echo);
+    session.userInputEchoes.push(echo);
     // Remove plaintext even if no subsequent session poll happens.
     const cleanup = setTimeout(() => {
-      session.verificationEchoes = session.verificationEchoes.filter(
+      session.userInputEchoes = session.userInputEchoes.filter(
         (entry) => entry !== echo,
       );
     }, 2 * 60 * 1000);

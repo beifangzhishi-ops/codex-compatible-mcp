@@ -62,7 +62,7 @@ test('Guardian tool schemas cover every currently model-visible CCM tool', () =>
     assert.equal(names.has(name), true, name);
   }
   assert.equal(names.has('resolve_pending_action'), false);
-  assert.equal(names.has('submit_verification_input'), false);
+  assert.equal(names.has('submit_user_input'), false);
   assert.equal(names.size, advertised.length);
 });
 
