@@ -58,6 +58,29 @@ export class GuardianConfigStore {
     const c=this.read();
     return {...c, revision:hash(c), providers:c.providers.map(({api_key,api_key_config,api_key_env,...p})=>({...p,has_key:!!(api_key||api_key_config||api_key_env),key_source:api_key_config||api_key_env?'local':'manual'}))};
   }
+  async discover(params, fetchImpl=fetch) {
+    const c=this.read();
+    if(params.get('revision')!==hash(c)) throw Error('Configuration changed; refresh page');
+    const p=c.providers.find(p=>p.id===params.get('provider_id'));
+    if(!p) throw Error('Unknown provider');
+    let data;
+    try {
+      const key=resolveProviderKey(p);
+      const response=await fetchImpl(p.base_url+'/models',{headers:key?{Authorization:'Bearer '+key}:{},signal:AbortSignal.timeout(10000),redirect:'error'});
+      if(!response.ok) throw Error('HTTP '+response.status);
+      data=await response.json();
+    } catch { throw Error('Provider model discovery failed'); }
+    if(!Array.isArray(data?.data)) throw Error('Invalid provider model list');
+    const models=new Map();
+    for(const m of data.data) {
+      if(typeof m?.id!=='string'||!m.id.trim()) continue;
+      if(Array.isArray(m.output_modalities)&&!m.output_modalities.includes('text')) continue;
+      const levels=m.effort?.supported_levels ?? m.supported_reasoning_efforts;
+      const efforts=Array.isArray(levels)?[...new Set(levels.filter(x=>EFFORTS.includes(x)&&x!=='default'))]:null;
+      models.set(m.id,{id:m.id,efforts});
+    }
+    return {models:[...models.values()].sort((a,b)=>a.id.localeCompare(b.id))};
+  }
   change(params) {
     const root=readCcmConfig(this.file), c=validateGuardianConfig(root.controller.guardian);
     if (params.get('revision')!==hash(c)) throw Error('Configuration changed; refresh page');

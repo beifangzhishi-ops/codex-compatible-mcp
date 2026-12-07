@@ -47,6 +47,20 @@ test('config store keeps secrets private, updates priority atomically and reject
   assert.equal(store.read().models[1].reasoning_effort,'xhigh');
   assert.throws(()=>post({action:'guardian_provider_save',name:'bad',protocol:'responses',base_url:'http://remote.invalid',enabled:'on'}),/HTTPS/);
 });
+test('model discovery uses selected provider and returns only IDs and advertised effort levels',async t=>{
+  const store=makeStore(t);
+  const params=new URLSearchParams({revision:store.view().revision,provider_id:'b'});
+  const result=await store.discover(params,async(url,options)=>{
+    assert.equal(url,'https://example.invalid/v1/models');
+    assert.equal(options.headers.Authorization,'Bearer fixture-secret-2');
+    assert.equal(options.redirect,'error');
+    return {ok:true,json:async()=>({data:[{id:'z',api_key:'secret',effort:{supported_levels:['low','high','max','invalid']}},{id:'a'},{id:'image',output_modalities:['image']}]})};
+  });
+  assert.deepEqual(result,{models:[{id:'a',efforts:null},{id:'z',efforts:['low','high','max']}]});
+  await assert.rejects(store.discover(params,async()=>{throw Error('secret');}),/Provider model discovery failed/);
+  params.set('revision','stale');
+  await assert.rejects(store.discover(params,()=>assert.fail('stale request dispatched')),/changed/);
+});
 test('failover uses priority, health and recovery, not a second opinion on a deny',async()=>{
   const c=config(),calls=[];
   let primaryWorks=false;
@@ -116,8 +130,16 @@ test('private management page exposes status and priority but not keys; mutation
   assert.equal(page.status,200);
   assert.match(html,/data-guardian-position="0"/);
   assert.match(html,/name="reasoning_effort"/);
+  assert.match(html,/<select name="model">/);
+  assert.doesNotMatch(html,/<input name="model"/);
+  assert.doesNotThrow(()=>new Function(html.match(/<script>([\s\S]+)<\/script>/)[1]));
   assert.doesNotMatch(html,/fixture-secret/);
   const post=(fields,extra={})=>request('POST',{...host,Origin:origin,Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded',...extra},new URLSearchParams({csrf,revision:store.view().revision,...fields}).toString());
+  store.discover=async params=>({models:[{id:params.get('provider_id'),efforts:['high']}]});
+  assert.equal((await post({action:'guardian_discover',provider_id:'a',csrf:'wrong'})).status,403);
+  const discovered=await post({action:'guardian_discover',provider_id:'a'});
+  assert.equal(discovered.status,200);
+  assert.deepEqual(JSON.parse(await discovered.text()),{models:[{id:'a',efforts:['high']}]});
   assert.equal((await post({action:'guardian_model_move',id:'second',direction:'up',csrf:'wrong'})).status,403);
   assert.equal((await post({action:'guardian_model_move',id:'second',direction:'up'})).status,303);
   assert.equal(store.read().models[0].id,'second');
