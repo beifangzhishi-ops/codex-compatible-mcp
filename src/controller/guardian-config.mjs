@@ -38,7 +38,7 @@ export function validateGuardianConfig(value = {enabled:false,providers:[],model
   });
   if (new Set(models.map(m=>m.id)).size !== models.length) throw Error('Duplicate model entry');
   return { enabled:value.enabled===true, timeout_ms:integer(value.timeout_ms,1000,180000,90000), max_attempts:integer(value.max_attempts,1,3,2),
-    max_turns:integer(value.max_turns,1,64,8), max_tool_calls:integer(value.max_tool_calls,1,128,16), providers, models };
+    max_turns:integer(value.max_turns,1,64,32), max_tool_calls:integer(value.max_tool_calls,1,128,64), providers, models };
 }
 export function modelEntries(config) {
   return config.models.map(m=>({ ...m, provider:config.providers.find(p=>p.id===m.provider_id) })).filter(m=>m.enabled && m.provider?.enabled);

@@ -1,4 +1,4 @@
-import { CpaReviewClient, ChatReviewClient } from './cpa-review-client.mjs';
+import { CpaReviewClient, ChatReviewClient, reviewErrorDetails } from './cpa-review-client.mjs';
 import { GUARDIAN_OUTPUT_SCHEMA, parseGuardianAssessment } from './guardian-assessment.mjs';
 import { guardianInstructions, guardianReviewPrompt } from './guardian-prompts.mjs';
 import { GuardianToolDispatcher } from './guardian-tool-dispatcher.mjs';
@@ -7,7 +7,7 @@ import { mayRetryGuardian, waitForGuardianRetry } from './guardian-retry.mjs';
 
 const RECOVERY_MS=60000;
 const timeoutError=()=>Object.assign(Error('Guardian review timed out'),{name:'TimeoutError'});
-const reason=error=>error?.httpStatus?'HTTP '+error.httpStatus:error?.guardianKind==='parse'?'Invalid assessment':error?.name==='TimeoutError'?'Timeout':error instanceof TypeError?'Connection failed':'Review failed';
+const reason=error=>{const details=reviewErrorDetails(error);return details.error_category+(details.http_status?' (HTTP '+details.http_status+')':'');};
 function deadline(ms,parent) {
   const c=new AbortController();
   const abort=()=>c.abort(parent.reason);
@@ -66,11 +66,12 @@ export class GuardianReviewer {
           instructions:'Health check. Call guardian_probe with empty arguments exactly once, then return a valid JSON assessment with outcome allow. No real action is authorized.',
           prompt:'Check the mock tool and structured output.',
           schema:GUARDIAN_OUTPUT_SCHEMA,tools:[{type:'function',name:'guardian_probe',description:'Return the mock fixture',parameters:{type:'object',properties:{},additionalProperties:false}}],
-          invokeTool:async()=>{invoked++;return '{"ok":true}';},signal:d.signal});
+          invokeTool:async()=>{invoked++;return '{"ok":true}';},signal:d.signal,
+          onRequestRetry:extra=>this.audit?.({component:'guardian',event:'probe_request_retry',model:entry.model,provider:entry.provider?.name,...extra})});
         if(d.signal.aborted)throw d.signal.reason;
         if(invoked!==1||parseGuardianAssessment(result.text).outcome!=='allow')throw Error('Invalid health probe result');
         this.record(entry,started);
-      }catch(error){this.record(entry,started,error);}
+      }catch(error){const failure=d.signal.aborted?d.signal.reason:error;this.record(entry,started,failure);this.audit?.({component:'guardian',event:'probe_failed',model:entry.model,provider:entry.provider?.name,duration_ms:Date.now()-started,...reviewErrorDetails(failure)});}
       finally{d.close();}
     };
     const p=run().finally(()=>this.probes.delete(key));
@@ -118,7 +119,7 @@ export class GuardianReviewer {
                 schema:GUARDIAN_OUTPUT_SCHEMA,tools:dispatcher.availableTools(),invokeTool:(name,args,{signal:toolSignal}={})=>{
                   toolInvocations++;
                   return dispatcher.invoke(name,args,{approvalId:approval.approval_id,workspaceHandle:action.workspace_handle,signal:toolSignal});
-                },signal:d.signal});
+                },signal:d.signal,onRequestRetry:extra=>emit('review_request_retry',{...info,...extra,tool_invocations:toolInvocations})});
               if(d.signal.aborted)throw d.signal.reason;
               let assessment;
               try{assessment=parseGuardianAssessment(result.text);}catch(error){error.guardianKind='parse';throw error;}
@@ -127,21 +128,22 @@ export class GuardianReviewer {
               return assessment;
             }catch(error){
               if(d.signal.aborted||attempt===attempts||!mayRetryGuardian(error,{toolInvocations}))throw error;
-              emit('review_retry',{...info,attempt_count:attempt,error_name:error?.name||'Error'});
+              emit('review_retry',{...info,attempt_count:attempt,error_name:error?.name||'Error',...reviewErrorDetails(error)});
               await waitForGuardianRetry(attempt,{signal:d.signal});
             }
           }
         }catch(error){
           if(toolInvocations>0&&error&&typeof error==='object')error.guardianReviewToolInvocations=toolInvocations;
-          if(!signal?.aborted)this.record(entry,started,d.signal.aborted?d.signal.reason:error);
-          emit('review_model_failed',{...info,error_name:error?.name||'Error'});
+          const failure=d.signal.aborted?d.signal.reason:error;
+          if(!signal?.aborted)this.record(entry,started,failure);
+          emit('review_model_failed',{...info,error_name:failure?.name||'Error',...reviewErrorDetails(failure),duration_ms:Date.now()-started,tool_invocations:toolInvocations});
           last=error;
           if(toolInvocations>0||overall.signal.aborted)throw error;
         }finally{d.close();}
       }
       throw last||Error('Guardian review failed');
     }catch(error){
-      emit(overall.signal.aborted?'review_timeout_or_cancelled':'review_failed',{error_name:error?.name||'Error'});
+      emit(overall.signal.aborted?'review_timeout_or_cancelled':'review_failed',{error_name:error?.name||'Error',...reviewErrorDetails(overall.signal.aborted?overall.signal.reason:error)});
       throw error;
     }finally{overall.close();}
   }

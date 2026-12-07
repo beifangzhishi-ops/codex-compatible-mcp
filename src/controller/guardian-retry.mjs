@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 export function mayRetryGuardian(error, { toolInvocations = 0 } = {}) {
   if (toolInvocations > 0) return false;
+  if (error?.guardianRequestFailed) return false;
   if (error?.guardianKind === 'parse') return true;
   if (error?.name === 'AbortError' || error?.name === 'TimeoutError') return false;
   if (error?.httpStatus && [408, 429].includes(error.httpStatus)) return true;
