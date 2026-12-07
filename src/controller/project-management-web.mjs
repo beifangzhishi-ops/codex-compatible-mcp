@@ -4,12 +4,20 @@ import { listManagedProjects, manageProject } from './project-management.mjs';
 import { FULL_ACCESS_DURATIONS } from './web-full-access.mjs';
 import { GlobalRules, MAX_GLOBAL_RULES_LENGTH } from './global-rules.mjs';
 import { simpleRules, editExecutionRules } from './execution-rules-editor.mjs';
+import { guardianEffortOptions } from './guardian-config.mjs';
 
 const token = () => randomBytes(32).toString('base64url');
 const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
 const script = `
+document.querySelectorAll('[data-guardian-edit]').forEach(form=>{
+  const provider=form.elements.provider_id,model=form.elements.model_target,effort=form.elements.reasoning_effort;
+  const choices=Array.from(model.options).map(o=>o.cloneNode(true));
+  function updateEffort(){const previous=effort.value,levels=JSON.parse(model.selectedOptions[0].dataset.efforts);effort.replaceChildren(...levels.map(v=>new Option(v,v)));effort.value=levels.includes(previous)?previous:'default';}
+  function updateModel(){const previous=model.value;model.replaceChildren(...choices.filter(o=>o.dataset.provider===provider.value).map(o=>o.cloneNode(true)));if(Array.from(model.options).some(o=>o.value===previous))model.value=previous;updateEffort();}
+  provider.addEventListener('change',updateModel);model.addEventListener('change',updateEffort);updateModel();
+});
 let guardianDrag=null;
 document.querySelectorAll('[data-guardian-position]').forEach(row=>{const handle=row.querySelector('[data-guardian-drag]');if(!handle)return;handle.addEventListener('dragstart',event=>{guardianDrag=row;event.dataTransfer.setData('text/plain',row.dataset.guardianPosition);});handle.addEventListener('dragend',()=>guardianDrag=null);row.addEventListener('dragover',event=>{if(guardianDrag)event.preventDefault();});row.addEventListener('drop',event=>{event.preventDefault();if(!guardianDrag||guardianDrag===row)return;const form=guardianDrag.querySelector('[data-guardian-order]');if(!form)return;form.elements.position.value=row.dataset.guardianPosition;form.requestSubmit();});});
 
@@ -180,7 +188,13 @@ function guardianSection(data,csrf) {
   const input=(name,value,label,type='text')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+escape(value??'')+'"></label>';
   const statuses={healthy:'\u6b63\u5e38',error:'\u5f02\u5e38',unknown:'\u672a\u68c0\u6d4b',checking:'\u68c0\u6d4b\u4e2d',disabled:'\u5df2\u505c\u7528'};
   const providerFields=p=>fields(p.id)+'<p class="muted">'+escape(p.base_url)+' / '+(p.has_key?'密钥已配置':'未配置密钥')+'</p>'+check('enabled',p.enabled,'\u542f\u7528');
-  const modelFields=m=>fields(m.id)+input('timeout_ms',m.timeout_ms,'\u8d85\u65f6 (ms)','number')+check('enabled',m.enabled,'\u542f\u7528');
+  const select=(name,options)=>'<label>'+({provider_id:'Provider',model_target:'Model ID',reasoning_effort:'思考强度'}[name])+'<select name="'+name+'">'+options+'</select></label>';
+  const option=(value,label,selected,extra='')=>'<option value="'+escape(value)+'"'+(selected?' selected':'')+extra+'>'+escape(label)+'</option>';
+  const modelFields=m=>fields(m.id)+
+    select('provider_id',data.providers.filter(p=>data.models.some(x=>x.provider_id===p.id)).map(p=>option(p.id,p.name,p.id===m.provider_id)).join(''))+
+    select('model_target',data.models.map(x=>option(x.id,x.model,x.id===m.id,' data-provider="'+escape(x.provider_id)+'" data-efforts="'+escape(JSON.stringify(guardianEffortOptions(x)))+'"')).join(''))+
+    select('reasoning_effort',guardianEffortOptions(m).map(v=>option(v,v,v===m.reasoning_effort)).join(''))+
+    input('timeout_ms',m.timeout_ms,'\u8d85\u65f6 (ms)','number')+check('enabled',m.enabled,'\u542f\u7528');
   let body='<section class="guardian"><h2>\u81ea\u52a8\u5ba1\u6279</h2>'+form('guardian_toggle',csrf,fields()+input('timeout_ms',data.timeout_ms,'Total timeout (ms)','number')+check('enabled',data.enabled,'\u542f\u7528\u81ea\u52a8\u5ba1\u6279'),'\u4fdd\u5b58')+
     '<p class="muted">\u6309\u4f18\u5148\u7ea7\u4ece\u4e0a\u5230\u4e0b\u8c03\u7528\uff1b\u62d2\u7edd\u4e0d\u5207\u6362\u6a21\u578b\u3002</p>'+form('guardian_test',csrf,fields(),'\u5168\u90e8\u68c0\u6d4b');
   for(const [i,m] of data.models.entries()){
@@ -188,11 +202,11 @@ function guardianSection(data,csrf) {
     const controls=(i>0?form('guardian_model_move',csrf,fields(m.id)+hidden('direction','up'),'&#8593;'):'')+(i<data.models.length-1?form('guardian_model_move',csrf,fields(m.id)+hidden('direction','down'),'&#8595;'):'')+
       (h.status!=='disabled'?form('guardian_test',csrf,fields(m.id),'\u68c0\u6d4b'):'');
     body+='<article data-guardian-position="'+i+'"><strong draggable="true" data-guardian-drag>'+ (i+1)+'. '+escape(m.model)+'</strong> <span class="muted">'+escape(p?.name||'')+' / '+escape(m.reasoning_effort)+'</span><div>'+'<span class="guardian-health-'+escape(h.status||'unknown')+'">'+escape(statuses[h.status]||statuses.unknown)+'</span>'+(h.duration_ms!=null?' / '+h.duration_ms+' ms':'')+(h.last_error?' / '+escape(h.last_error):'')+'</div>'+
-      (h.last_success?'<small>\u6700\u8fd1\u6210\u529f: '+escape(new Date(h.last_success).toLocaleString('zh-CN'))+'</small>':'')+'<div class="actions">'+controls+'</div><form method="post" action="/" data-guardian-order hidden>'+hidden('csrf',csrf)+hidden('action','guardian_model_move')+fields(m.id)+hidden('position','')+'</form><details><summary>\u7f16\u8f91</summary>'+form('guardian_model_save',csrf,modelFields(m),'\u4fdd\u5b58')+'</details></article>';
+      (h.last_success?'<small>\u6700\u8fd1\u6210\u529f: '+escape(new Date(h.last_success).toLocaleString('zh-CN'))+'</small>':'')+'<div class="actions">'+controls+'</div><form method="post" action="/" data-guardian-order hidden>'+hidden('csrf',csrf)+hidden('action','guardian_model_move')+fields(m.id)+hidden('position','')+'</form><details><summary>\u7f16\u8f91</summary>'+form('guardian_model_save',csrf,modelFields(m),'\u4fdd\u5b58','data-guardian-edit')+'</details></article>';
   }
   body+='<h3>Providers</h3>';
   for(const p of data.providers)body+='<details><summary>'+escape(p.name)+' / '+escape(p.protocol)+(p.enabled?'':' / \u5df2\u505c\u7528')+'</summary>'+form('guardian_provider_save',csrf,providerFields(p),'\u4fdd\u5b58')+'</details>';
-  return body+'<p class="muted">新增、删除及 API、模型 ID、思考强度、密钥等配置由 AI 维护。</p></section>';
+  return body+'<p class="muted">新增、删除及 API、模型目录、支持的思考强度、密钥等配置由 AI 维护；这里只能选择已登记的选项。</p></section>';
 }
 
 function dashboard(data, session, grants, rules, oauth, policy, guardian) {

@@ -16,8 +16,8 @@ const config=()=>validateGuardianConfig({enabled:true,timeout_ms:5000,max_attemp
   {id:'a',name:'A',protocol:'responses',base_url:'http://127.0.0.1:8317/v1',enabled:true,api_key:'fixture-secret'},
   {id:'b',name:'B',protocol:'chat_completions',base_url:'https://example.invalid/v1',enabled:true,api_key:'fixture-secret-2'},
 ],models:[
-  {id:'first',provider_id:'a',model:'one',enabled:true,reasoning_effort:'high',timeout_ms:2000},
-  {id:'second',provider_id:'b',model:'two',enabled:true,reasoning_effort:'max',timeout_ms:2000},
+  {id:'first',provider_id:'a',model:'one',enabled:true,reasoning_effort:'high',supported_reasoning_efforts:['low','high','xhigh'],timeout_ms:2000},
+  {id:'second',provider_id:'b',model:'two',enabled:true,reasoning_effort:'max',supported_reasoning_efforts:['low','high','max'],timeout_ms:2000},
 ]});
 function makeStore(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ccm-guardian-'));
@@ -46,11 +46,18 @@ test('config store keeps secrets private, updates priority atomically and reject
   assert.equal(store.read().providers[0].protocol,'responses');
   assert.equal(JSON.parse(fs.readFileSync(store.file)).controller.other,'untouched');
   assert.throws(()=>post({action:'guardian_provider_delete',id:'a'}),/Unknown Guardian action/);
-  post({action:'guardian_model_save',id:'first',provider_id:'b',model:'replacement',enabled:'on',reasoning_effort:'xhigh',timeout_ms:'3000'});
-  assert.equal(store.read().models[1].reasoning_effort,'high');
+  post({action:'guardian_model_save',id:'first',provider_id:'a',model_target:'first',enabled:'on',reasoning_effort:'xhigh',timeout_ms:'3000'});
+  assert.equal(store.read().models[1].reasoning_effort,'xhigh');
   assert.equal(store.read().models[1].model,'one');
   assert.equal(store.read().models[1].provider_id,'a');
   assert.equal(store.read().models[1].timeout_ms,3000);
+  assert.throws(()=>post({action:'guardian_model_save',id:'first',provider_id:'b',model_target:'second',enabled:'on',reasoning_effort:'xhigh',timeout_ms:'3000'}),/Unsupported reasoning effort/);
+  assert.throws(()=>post({action:'guardian_model_save',id:'first',provider_id:'a',model_target:'second',enabled:'on',reasoning_effort:'high',timeout_ms:'3000'}),/Unknown registered provider\/model/);
+  assert.throws(()=>post({action:'guardian_model_save',id:'first',model_target:'unregistered',enabled:'on',reasoning_effort:'high',timeout_ms:'3000'}),/Unknown registered provider\/model/);
+  post({action:'guardian_model_save',id:'first',provider_id:'b',model_target:'second',enabled:'on',reasoning_effort:'high',timeout_ms:'3000'});
+  assert.equal(store.read().models[1].provider_id,'b');
+  assert.equal(store.read().models[1].model,'two');
+  assert.deepEqual(store.read().models[1].supported_reasoning_efforts,['low','high','max']);
   assert.throws(()=>post({action:'guardian_provider_save',enabled:'on'}),/Unknown provider/);
   assert.throws(()=>post({action:'guardian_model_save',enabled:'on',timeout_ms:'3000'}),/Unknown model/);
   assert.throws(()=>post({action:'guardian_model_delete',id:'first'}),/Unknown Guardian action/);
@@ -124,7 +131,11 @@ test('private management page exposes status and priority but not keys; mutation
   assert.equal(page.status,200);
   assert.match(html,/data-guardian-position="0"/);
   assert.match(html,/A \/ high/);
-  assert.doesNotMatch(html,/name="(?:reasoning_effort|model|provider_id|api_key|base_url|protocol)"/);
+  assert.match(html,/<select name="provider_id">/);
+  assert.match(html,/<select name="model_target">/);
+  assert.match(html,/<select name="reasoning_effort">/);
+  assert.match(html,/data-efforts="\[&quot;default&quot;,&quot;low&quot;,&quot;high&quot;,&quot;xhigh&quot;\]"/);
+  assert.doesNotMatch(html,/name="(?:api_key|base_url|protocol)"/);
   assert.doesNotMatch(html,/guardian_(?:model_delete|provider_delete|discover)/);
   assert.doesNotMatch(html,/fixture-secret/);
   const post=(fields,extra={})=>request('POST',{...host,Origin:origin,Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded',...extra},new URLSearchParams({csrf,revision:store.view().revision,...fields}).toString());

@@ -3,7 +3,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { readCcmConfig, DEFAULT_CCM_CONFIG_FILE } from '../runtime/ccm-config.mjs';
 
-export const EFFORTS = ['default','none','minimal','low','medium','high','xhigh','max'];
+const validEffort=v=>typeof v==='string' && /^[a-z][a-z0-9_-]{0,31}$/.test(v);
+export const guardianEffortOptions=m=>[...new Set(['default',...(m.supported_reasoning_efforts??[m.reasoning_effort])])];
 export const PROTOCOLS = ['responses','chat_completions'];
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const integer = (v,min,max, fallback) => {
@@ -29,9 +30,11 @@ export function validateGuardianConfig(value = {enabled:false,providers:[],model
   const models = value.models.map(m => {
     if (!providers.some(p=>p.id===m.provider_id)) throw Error('Unknown provider');
     const effort = m.reasoning_effort || 'default';
-    if (!EFFORTS.includes(effort)) throw Error('Invalid reasoning effort');
+    const supported=m.supported_reasoning_efforts??null;
+    if (supported!==null && (!Array.isArray(supported)||supported.some(v=>!validEffort(v)))) throw Error('Invalid supported reasoning efforts');
+    if (!validEffort(effort)||!guardianEffortOptions({reasoning_effort:effort,supported_reasoning_efforts:supported}).includes(effort)) throw Error('Invalid reasoning effort');
     return { id:required(m.id), provider_id:m.provider_id, model:required(m.model), enabled:m.enabled===true,
-      reasoning_effort:effort, timeout_ms:integer(m.timeout_ms,1000,180000,90000) };
+      reasoning_effort:effort, supported_reasoning_efforts:supported===null?null:[...new Set(supported)], timeout_ms:integer(m.timeout_ms,1000,180000,90000) };
   });
   if (new Set(models.map(m=>m.id)).size !== models.length) throw Error('Duplicate model entry');
   return { enabled:value.enabled===true, timeout_ms:integer(value.timeout_ms,1000,180000,90000), max_attempts:integer(value.max_attempts,1,3,2),
@@ -70,6 +73,11 @@ export class GuardianConfigStore {
       p.enabled=enabled;
     } else if(action==='guardian_model_save') {
       if(!m) throw Error('Unknown model');
+      const target=params.has('model_target')?c.models.find(x=>x.id===params.get('model_target')):m;
+      if(!target||target.provider_id!==(params.get('provider_id')??target.provider_id)) throw Error('Unknown registered provider/model');
+      const effort=params.get('reasoning_effort')??m.reasoning_effort;
+      if(!guardianEffortOptions(target).includes(effort)) throw Error('Unsupported reasoning effort');
+      Object.assign(m,{provider_id:target.provider_id,model:target.model,supported_reasoning_efforts:target.supported_reasoning_efforts,reasoning_effort:effort});
       m.enabled=enabled;
       m.timeout_ms=Number(params.get('timeout_ms'));
     } else if(action==='guardian_model_move') {
