@@ -10,56 +10,6 @@ const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
 const script = `
-document.querySelectorAll('[data-guardian-model-form]').forEach(form=>{
-  const provider=form.elements.provider_id, model=form.elements.model, effort=form.elements.reasoning_effort;
-  const status=form.querySelector('[data-model-status]'), refresh=form.querySelector('[data-model-refresh]'), save=form.querySelector('button[type=submit], button:not([type])');
-  const originalProvider=provider.value, originalModel=model.value, originalEffort=effort.value;
-  const allEfforts=['default','none','minimal','low','medium','high','xhigh','max'];
-  let catalog=[], sequence=0, loaded=false;
-  function options(select, values, selected){
-    select.replaceChildren(...values.map(([value,label])=>{const o=document.createElement('option');o.value=value;o.textContent=label;return o;}));
-    if(values.some(([value])=>value===selected))select.value=selected;
-  }
-  function updateEffort(selected){
-    const entry=catalog.find(m=>m.id===model.value), known=Array.isArray(entry?.efforts);
-    const choices=known?['default',...entry.efforts]:allEfforts;
-    const rows=choices.map(x=>[x,x]);
-    if(selected&&!choices.includes(selected)&&provider.value===originalProvider&&model.value===originalModel&&selected===originalEffort) rows.push([selected,selected+' (当前配置)']);
-    options(effort,rows,selected);
-    effort.disabled=!model.value;
-    status.textContent=model.value?(known?'已发现模型支持的思考强度':'Provider 未公布思考强度，选项未经接口确认'):'请选择模型';
-    save.disabled=!model.value;
-  }
-  async function discover(keep){
-    const serial=++sequence, id=provider.value, previous=keep?model.value:'', previousEffort=keep?effort.value:'default';
-    const original=id===originalProvider?originalModel:'';
-    catalog=[];model.disabled=effort.disabled=save.disabled=true;refresh.disabled=true;status.textContent='正在发现模型…';
-    options(model,[['','请选择模型']], '');
-    try {
-      const body=new URLSearchParams({action:'guardian_discover',csrf:form.elements.csrf.value,revision:form.elements.revision.value,provider_id:id});
-      const response=await fetch('/',{method:'POST',body});
-      if(!response.ok)throw Error('discovery failed');
-      const discovered=(await response.json()).models;
-      if(serial!==sequence)return;
-      catalog=discovered;
-      const rows=[['','请选择模型'],...catalog.map(m=>[m.id,m.id])];
-      if(original&&!catalog.some(m=>m.id===original))rows.push([original,original+' (当前配置，未发现)']);
-      options(model,rows,previous);model.disabled=false;
-      updateEffort(previousEffort);
-      if(!catalog.length)status.textContent='Provider 未返回可选模型';
-    }catch{
-      if(serial!==sequence)return;
-      options(model,[['','请选择模型'],...(original?[[original,original+' (当前配置)']]:[])],previous===original?original:'');
-      model.disabled=false;updateEffort(previousEffort);status.textContent='模型发现失败，请刷新模型列表重试';
-    }finally{if(serial===sequence)refresh.disabled=false;}
-  }
-  provider.addEventListener('change',()=>{loaded=true;discover(false);});
-  model.addEventListener('change',()=>updateEffort('default'));
-  refresh.addEventListener('click',()=>{loaded=true;discover(true);});
-  const details=form.closest('details');
-  details.addEventListener('toggle',()=>{if(details.open&&!loaded){loaded=true;discover(true);}});
-  if(details.open){loaded=true;discover(true);}
-});
 let guardianDrag=null;
 document.querySelectorAll('[data-guardian-position]').forEach(row=>{const handle=row.querySelector('[data-guardian-drag]');if(!handle)return;handle.addEventListener('dragstart',event=>{guardianDrag=row;event.dataTransfer.setData('text/plain',row.dataset.guardianPosition);});handle.addEventListener('dragend',()=>guardianDrag=null);row.addEventListener('dragover',event=>{if(guardianDrag)event.preventDefault();});row.addEventListener('drop',event=>{event.preventDefault();if(!guardianDrag||guardianDrag===row)return;const form=guardianDrag.querySelector('[data-guardian-order]');if(!form)return;form.elements.position.value=row.dataset.guardianPosition;form.requestSubmit();});});
 
@@ -228,10 +178,9 @@ function guardianSection(data,csrf) {
   const fields=id=>hidden('revision',data.revision)+hidden('id',id||'');
   const check=(name,on,label)=>'<label><input type="checkbox" name="'+name+'"'+(on?' checked':'')+'> '+label+'</label>';
   const input=(name,value,label,type='text')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+escape(value??'')+'"></label>';
-  const select=(name,options,value,label)=>'<label>'+label+'<select name="'+name+'">'+options.map(([k,v])=>'<option value="'+escape(k)+'"'+(k===value?' selected':'')+'>'+escape(v)+'</option>').join('')+'</select></label>';
   const statuses={healthy:'\u6b63\u5e38',error:'\u5f02\u5e38',unknown:'\u672a\u68c0\u6d4b',checking:'\u68c0\u6d4b\u4e2d',disabled:'\u5df2\u505c\u7528'};
-  const providerFields=p=>fields(p.id)+input('name',p.name,'Provider')+input('base_url',p.base_url,'Base URL')+select('protocol',[['responses','Responses API'],['chat_completions','Chat Completions API']],p.protocol,'API')+input('api_key','','API Key ('+(p.has_key?'configured; blank keeps existing':'not configured')+')','password')+check('clear_key',false,'\u6e05\u9664 Key')+check('enabled',p.enabled,'\u542f\u7528');
-  const modelFields=m=>fields(m.id)+select('provider_id',data.providers.map(p=>[p.id,p.name]),m.provider_id,'Provider')+select('model',[[m.model||'',m.model||'请选择模型']],m.model||'','Model ID')+select('reasoning_effort',[[m.reasoning_effort,m.reasoning_effort]],m.reasoning_effort,'\u601d\u8003\u7b49\u7ea7')+'<button type="button" class="secondary" data-model-refresh>刷新模型列表</button><small class="muted" data-model-status role="status"></small>'+input('timeout_ms',m.timeout_ms,'\u8d85\u65f6 (ms)','number')+check('enabled',m.enabled,'\u542f\u7528');
+  const providerFields=p=>fields(p.id)+'<p class="muted">'+escape(p.base_url)+' / '+(p.has_key?'密钥已配置':'未配置密钥')+'</p>'+check('enabled',p.enabled,'\u542f\u7528');
+  const modelFields=m=>fields(m.id)+input('timeout_ms',m.timeout_ms,'\u8d85\u65f6 (ms)','number')+check('enabled',m.enabled,'\u542f\u7528');
   let body='<section class="guardian"><h2>\u81ea\u52a8\u5ba1\u6279</h2>'+form('guardian_toggle',csrf,fields()+input('timeout_ms',data.timeout_ms,'Total timeout (ms)','number')+check('enabled',data.enabled,'\u542f\u7528\u81ea\u52a8\u5ba1\u6279'),'\u4fdd\u5b58')+
     '<p class="muted">\u6309\u4f18\u5148\u7ea7\u4ece\u4e0a\u5230\u4e0b\u8c03\u7528\uff1b\u62d2\u7edd\u4e0d\u5207\u6362\u6a21\u578b\u3002</p>'+form('guardian_test',csrf,fields(),'\u5168\u90e8\u68c0\u6d4b');
   for(const [i,m] of data.models.entries()){
@@ -239,12 +188,11 @@ function guardianSection(data,csrf) {
     const controls=(i>0?form('guardian_model_move',csrf,fields(m.id)+hidden('direction','up'),'&#8593;'):'')+(i<data.models.length-1?form('guardian_model_move',csrf,fields(m.id)+hidden('direction','down'),'&#8595;'):'')+
       (h.status!=='disabled'?form('guardian_test',csrf,fields(m.id),'\u68c0\u6d4b'):'');
     body+='<article data-guardian-position="'+i+'"><strong draggable="true" data-guardian-drag>'+ (i+1)+'. '+escape(m.model)+'</strong> <span class="muted">'+escape(p?.name||'')+' / '+escape(m.reasoning_effort)+'</span><div>'+'<span class="guardian-health-'+escape(h.status||'unknown')+'">'+escape(statuses[h.status]||statuses.unknown)+'</span>'+(h.duration_ms!=null?' / '+h.duration_ms+' ms':'')+(h.last_error?' / '+escape(h.last_error):'')+'</div>'+
-      (h.last_success?'<small>\u6700\u8fd1\u6210\u529f: '+escape(new Date(h.last_success).toLocaleString('zh-CN'))+'</small>':'')+'<div class="actions">'+controls+'</div><form method="post" action="/" data-guardian-order hidden>'+hidden('csrf',csrf)+hidden('action','guardian_model_move')+fields(m.id)+hidden('position','')+'</form><details><summary>\u7f16\u8f91</summary>'+form('guardian_model_save',csrf,modelFields(m),'\u4fdd\u5b58','data-guardian-model-form')+form('guardian_model_delete',csrf,fields(m.id),'\u5220\u9664','','danger')+'</details></article>';
+      (h.last_success?'<small>\u6700\u8fd1\u6210\u529f: '+escape(new Date(h.last_success).toLocaleString('zh-CN'))+'</small>':'')+'<div class="actions">'+controls+'</div><form method="post" action="/" data-guardian-order hidden>'+hidden('csrf',csrf)+hidden('action','guardian_model_move')+fields(m.id)+hidden('position','')+'</form><details><summary>\u7f16\u8f91</summary>'+form('guardian_model_save',csrf,modelFields(m),'\u4fdd\u5b58')+'</details></article>';
   }
-  if(data.providers.length)body+='<details><summary>+ \u6dfb\u52a0\u6a21\u578b</summary>'+form('guardian_model_save',csrf,modelFields({enabled:true,reasoning_effort:'default',timeout_ms:90000}),'\u6dfb\u52a0','data-guardian-model-form')+'</details>';
   body+='<h3>Providers</h3>';
-  for(const p of data.providers)body+='<details><summary>'+escape(p.name)+' / '+escape(p.protocol)+(p.enabled?'':' / \u5df2\u505c\u7528')+'</summary>'+form('guardian_provider_save',csrf,providerFields(p),'\u4fdd\u5b58')+form('guardian_provider_delete',csrf,fields(p.id),'\u5220\u9664','','danger')+'</details>';
-  return body+'<details><summary>+ \u6dfb\u52a0 Provider</summary>'+form('guardian_provider_save',csrf,providerFields({enabled:true,protocol:'responses'}),'\u6dfb\u52a0')+'</details></section>';
+  for(const p of data.providers)body+='<details><summary>'+escape(p.name)+' / '+escape(p.protocol)+(p.enabled?'':' / \u5df2\u505c\u7528')+'</summary>'+form('guardian_provider_save',csrf,providerFields(p),'\u4fdd\u5b58')+'</details>';
+  return body+'<p class="muted">新增、删除及 API、模型 ID、思考强度、密钥等配置由 AI 维护。</p></section>';
 }
 
 function dashboard(data, session, grants, rules, oauth, policy, guardian) {
@@ -324,11 +272,6 @@ export function createProjectManagementServer(runtime, { publicOrigin, port=4193
         redirect(res);return;
       }
       if (runtime.guardianReviewer && action?.startsWith('guardian_')) {
-        if(action==='guardian_discover') {
-          try {json(res,await runtime.guardianReviewer.store.discover(params));}
-          catch {send(res,502,'Provider model discovery failed');}
-          return;
-        }
         try {
           if(action==='guardian_test') {
             if(params.get('revision')!==runtime.guardianReviewer.store.view().revision)throw Error('Configuration changed; refresh page');
