@@ -15,8 +15,6 @@ import { createHttpController } from '../src/controller/mcp-http-server.mjs';
 import {
   APPROVAL_UI_HTML,
   APPROVAL_UI_URI,
-  LEGACY_APPROVAL_UI_URI,
-  PREVIOUS_APPROVAL_UI_URI,
 } from '../src/ui/approval-app.mjs';
 
 test('health exposes connected abnormal environments as degraded', async () => {
@@ -191,11 +189,8 @@ test('MCP lists and calls tools through a Remote Worker', async () => {
     const approvalResource = await client.readResource({ uri: APPROVAL_UI_URI });
     assert.equal(approvalResource.contents[0].text, APPROVAL_UI_HTML);
     assert.equal(approvalResource.contents[0]._meta.ui.prefersBorder, true);
-    const legacyApprovalResource = await client.readResource({ uri: LEGACY_APPROVAL_UI_URI });
-    assert.equal(legacyApprovalResource.contents[0].text, APPROVAL_UI_HTML);
-    const previousApprovalResource = await client.readResource({ uri: PREVIOUS_APPROVAL_UI_URI });
-    assert.equal(previousApprovalResource.contents[0].text, APPROVAL_UI_HTML);
-
+    const resources = await client.listResources();
+    assert.equal(resources.resources.filter(resource => resource.uri.startsWith('ui://ccm/approval-')).length, 1);
     const projectless = await client.callTool({
       name: 'exec_command',
       arguments: { cmd: 'Write-Output AUTO_CONTEXT_OK' },

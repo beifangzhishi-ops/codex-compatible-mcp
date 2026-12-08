@@ -9,9 +9,9 @@ CCM is a passive, persistent execution substrate. ChatGPT/GPT Host is the active
 - **Execution:** `exec_command`, `write_stdin`, persistent process sessions, pipe and PTY, bounded outputs, native sandbox/approval semantics.
 - **Remote Workers:** every machine, including the Controller host, runs a normal Worker with native filesystem and shell behavior. Handles identify a Worker and its registered or projectless context; the Controller routes requests using the handle.
 - **Editing:** `apply_patch` and `view_image` work in the selected context with validation and bounded outputs.
-- **Tools:** a single `ToolRegistry` registers all 30 present capabilities as peer MCP `tools/list` entries. The Host discovers and invokes them directly; names are unique across namespaces. There are no internal model-facing tool exposure categories or secondary dispatchers. MCP App-only bridge tools are registered but restricted with `ui.visibility=["app"]`.
+- **Tools:** a single `ToolRegistry` registers the current capabilities as peer MCP `tools/list` entries. The Host discovers and invokes them directly; names are unique across namespaces. There are no internal model-facing tool exposure categories or secondary dispatchers. MCP App-only bridge tools are registered but restricted with `ui.visibility=["app"]`.
 - **Artifacts:** `publish` serves a safe bounded preview and temporary snapshot download. `import_chatgpt_file` binds the Host's native file object directly to its own `file` input.
-- **Project and approval:** only explicitly requested new projects may be created directly with a returned handle; a pre-existing directory or registered project requires `select_workspace` and one-shot approval to obtain its handle, including on Full Access. Explicitly requested deregistration does not need a card. Frozen selections are resolved through the approval App; timed Full Access grants remain controlled by the owner for execution and patch permissions.
+- **Project and approval:** The private owner management page registers, removes and issues handles for projects. Models use owner-provided workspace handles. The approval App resolves frozen execution requests; timed Full Access grants remain owner-managed.
 - **Specialized workflows:** conversation import/read/export and file transfer use peer tools; Quark upload and Bilibili download are independent local Skills using ordinary CCM command permissions. Gmail retains its separate integration.
 
 The Controller's HTTP MCP registration is in `src/controller/mcp-http-server.mjs`. Tool contracts are in `src/tools/`. Worker execution and transport are in `src/worker/`, `src/runtime/`, and the Controller runtime. The source-level Codex parity audit is maintained in `docs/codex-parity.md`.
@@ -31,7 +31,7 @@ Read `AGENTS.md` before work. Outside Host-specific integration, use the actual 
 
 ## Development and acceptance
 
-Use the scripts in `package.json` for native builds and tests. Test the entire registered-tool inventory, unqualified MCP wire-name uniqueness, direct invocation of each class of formerly internal capability, file metadata bindings, App visibility, project approvals, and process continuation.
+Use the scripts in `package.json` for native builds and tests. Test the entire registered-tool inventory, unqualified MCP wire-name uniqueness, direct invocation of each class of formerly internal capability, file metadata bindings, App visibility, owner-managed workspaces, and process continuation.
 
 A change is complete only after:
 

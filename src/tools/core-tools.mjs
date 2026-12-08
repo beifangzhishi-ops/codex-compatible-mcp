@@ -13,8 +13,7 @@ const UNIFIED_EXEC_OUTPUT_SCHEMA = {
   approval_required: z.boolean().optional(),
   approval_id: z.string().optional(),
   operation_id: z.string().optional(),
-  kind: z.enum(['execution', 'workspace']).optional(),
-  operation: z.literal('select_workspace').optional(),
+  kind: z.literal('execution').optional(),
   state: z.enum([
     'pending',
     'approved',
@@ -134,48 +133,13 @@ function execResult(value) {
 
 function approvalCardResult(prepared) {
   const value = prepared.value;
-  if (prepared.autoApproved) {
-    const trustedPackageScript = Boolean(value.trusted_package_script);
-    return {
-      content: [{
-        type: 'text',
-        text: [
-          trustedPackageScript
-            ? 'CCM executed this command through a trusted package-script rule.'
-            : 'CCM executed this full-access command under a saved global Allow rule.',
-          'Environment: ' + value.environment_id,
-          'Workspace: ' + value.workspace_id,
-          'Command: ' + value.command,
-          (trustedPackageScript ? 'Trust rule: ' : 'Policy rule: ') +
-            (trustedPackageScript
-              ? value.trusted_package_script_rule_id
-              : value.policy_rule_id),
-          'No additional user approval was required.',
-        ].join('\n'),
-      }],
-      structuredContent: value,
-      _meta: {
-        source: trustedPackageScript
-          ? 'ccm.trusted-package-script'
-          : 'ccm.exec-policy',
-      },
-    };
-  }
-  const workspaceAction = value.kind === 'workspace';
   const lines = [
-    workspaceAction
-      ? 'CCM prepared a frozen workspace action for user approval.'
-      : 'CCM prepared a frozen full-access command for user approval.',
+    'CCM prepared a frozen command for user approval.',
     'Approval ID: ' + value.approval_id,
     'Operation ID: ' + value.operation_id,
     'Environment: ' + value.environment_id,
     'Workspace: ' + value.workspace_id,
-    ...(workspaceAction
-      ? [
-          'Workspace root: ' + value.workspace_root,
-          'Action: ' + value.operation,
-        ]
-      : ['Command: ' + value.command]),
+    'Command: ' + value.command,
     'Expires: ' + value.expires_at,
     'CCM executes the action directly after approval.',
   ];

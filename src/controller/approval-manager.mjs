@@ -34,25 +34,6 @@ function intentFor(args, environmentId) {
   };
 }
 
-function workspaceIntentFor(operation, args = {}) {
-  if (operation !== 'select_workspace') {
-    throw new Error('Only select_workspace may request a workspace approval.');
-  }
-  return {
-    type: 'workspace',
-    operation: String(operation),
-    environment_id: String(args.environment_id),
-    workspace_id: args.workspace_id == null ? null : String(args.workspace_id),
-    workspace_root: args.workspace_root == null
-      ? null
-      : String(args.workspace_root),
-    workspace_registered: args.workspace_registered !== false,
-    ...(args.workspace_created_at == null
-      ? {}
-      : { workspace_created_at: String(args.workspace_created_at) }),
-  };
-}
-
 function hashIntent(intent) {
   return crypto
     .createHash('sha256')
@@ -193,35 +174,6 @@ export class ApprovalManager {
     return this.#publicRequest(request);
   }
 
-  requestWorkspaceAction(
-    operation,
-    args,
-    justification,
-  ) {
-    this.#prune();
-    const intent = workspaceIntentFor(operation, args);
-    const approvalId = crypto.randomUUID();
-    const createdAt = this.now();
-    const request = {
-      approvalId,
-      operationId: crypto.randomUUID(),
-      state: 'pending',
-      kind: 'workspace',
-      intent,
-      intentHash: hashIntent(intent),
-      action: Object.freeze({ ...intent }),
-      justification: String(
-        justification ||
-        'Allow CCM to access this registered workspace?',
-      ),
-      createdAt,
-      expiresAt: createdAt + this.ttlMs,
-    };
-    this.requests.set(approvalId, request);
-    this.#emit('requested', request);
-    return this.#publicRequest(request);
-  }
-
   getRequest(approvalId) {
     this.#prune();
     const request = this.requests.get(String(approvalId));
@@ -250,7 +202,6 @@ export class ApprovalManager {
         operation_id: request.operationId,
         state: request.state,
         kind: request.kind,
-        operation: request.kind === 'workspace' ? request.intent.operation : null,
         approval_required: false,
         // No archived result means a prior terminal outcome cannot be attested.
         result_unavailable: true,
@@ -261,7 +212,6 @@ export class ApprovalManager {
       operation_id: request.operationId,
       state: request.state,
       kind: request.kind,
-      operation: request.kind === 'workspace' ? request.intent.operation : null,
       approval_required: request.state === 'pending' || request.state === 'approved_retryable',
     };
   }
@@ -404,81 +354,6 @@ export class ApprovalManager {
     return this.#publicRequest(request);
   }
 
-  claimAppWorkspace(approvalId, approvalNonce, hostSession = null) {
-    this.#prune();
-    const request = this.requests.get(String(approvalId));
-    if (!request) throw new Error('Unknown or expired approval_id.');
-    if (request.kind !== 'workspace' || !request.approvalNonceHash) {
-      throw new Error('Approval request is not an app workspace approval.');
-    }
-    if (request.state !== 'pending') {
-      throw new Error(
-        'Workspace approval request cannot dispatch from state=' +
-        request.state + '.',
-      );
-    }
-    if (!secretMatches(approvalNonce, request.approvalNonceHash)) {
-      throw new Error('Approval nonce is invalid.');
-    }
-    if (request.hostSession &&
-        request.hostSession !== String(hostSession || '')) {
-      throw new Error('Approval request belongs to a different host session.');
-    }
-    request.state = 'dispatching';
-    request.approvedAt ??= this.now();
-    request.dispatchStartedAt = this.now();
-    this.#emit('dispatching', request);
-    return {
-      request: this.#publicRequest(request),
-      action: { ...request.action },
-    };
-  }
-
-  denyAppWorkspace(approvalId, approvalNonce, hostSession = null) {
-    this.#prune();
-    const request = this.requests.get(String(approvalId));
-    if (!request) throw new Error('Unknown or expired approval_id.');
-    if (request.kind !== 'workspace' || !request.approvalNonceHash) {
-      throw new Error('Approval request is not an app workspace approval.');
-    }
-    if (request.state !== 'pending') {
-      throw new Error(
-        'Workspace approval request cannot be denied from state=' +
-        request.state + '.',
-      );
-    }
-    if (!secretMatches(approvalNonce, request.approvalNonceHash)) {
-      throw new Error('Approval nonce is invalid.');
-    }
-    if (request.hostSession &&
-        request.hostSession !== String(hostSession || '')) {
-      throw new Error('Approval request belongs to a different host session.');
-    }
-    request.state = 'denied';
-    request.respondedAt = this.now();
-    this.#emit('responded', request, { decision: 'deny' });
-    return this.#publicRequest(request);
-  }
-
-  markAppWorkspaceConsumed(approvalId) {
-    this.#prune();
-    const request = this.requests.get(String(approvalId));
-    if (!request) throw new Error('Unknown or expired approval_id.');
-    if (request.kind !== 'workspace' || !request.approvalNonceHash) {
-      throw new Error('Approval request is not an app workspace approval.');
-    }
-    if (request.state !== 'dispatching') {
-      throw new Error(
-        'Workspace approval request is not dispatching; state=' +
-        request.state + '.',
-      );
-    }
-    request.state = 'consumed';
-    request.consumedAt = this.now();
-    this.#emit('consumed', request);
-    return this.#publicRequest(request);
-  }
-
   markAppExecutionConsumed(approvalId) {
     return this.#transitionDispatchState(approvalId, 'consumed');
   }
@@ -523,18 +398,6 @@ export class ApprovalManager {
       expires_at: new Date(request.expiresAt).toISOString(),
       intent_sha256: request.intentHash,
     };
-    if (request.kind === 'workspace') {
-      return {
-        ...result,
-        operation: request.intent.operation,
-        workspace_id: request.intent.workspace_id,
-        workspace_root: request.intent.workspace_root,
-        workspace_registered: request.intent.workspace_registered,
-        ...(request.intent.workspace_created_at
-          ? { workspace_created_at: request.intent.workspace_created_at }
-          : {}),
-      };
-    }
     return {
       ...result,
       command: request.intent.cmd,

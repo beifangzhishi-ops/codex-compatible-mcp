@@ -6,7 +6,6 @@ import path from 'node:path';
 import {
   CodexExecPolicy,
   DEFAULT_POLICY_BINARY,
-  DEFAULT_RULES_FILE,
 } from '../src/controller/codex-execpolicy.mjs';
 import { parseShellCommand } from '../src/runtime/sandbox/shell-policy-parser.mjs';
 
@@ -69,10 +68,11 @@ test('native policy rejects invalid Starlark rather than granting execution', {
   assert.throws(() => native.matchSegment({ tokens: ['git', 'status'] }), /Native Codex ExecPolicy/);
 });
 
-test('the migrated 6v Controller policy preserves saved and preauthorized commands', {
-  skip: !built || !fs.existsSync(DEFAULT_RULES_FILE) ? '6v Controller policy file is not present' : false,
-}, () => {
-  const native = new CodexExecPolicy();
+test('native command policy preserves exact prefixes independently of owner-managed live rules', {
+  skip: !built && 'build native policy bridge first',
+}, (t) => {
+  const stateFile = tempPolicy(t);
+  const native = new CodexExecPolicy({ stateFile });
   const allowed = [
     ['git', 'status', '--short'],
     ['git', 'clone', 'https://example.invalid/repo.git'],
@@ -87,6 +87,21 @@ test('the migrated 6v Controller policy preserves saved and preauthorized comman
     ['C:\\texlive\\2026\\bin\\windows\\xelatex.exe', '--version'],
     ['wsl.exe', '--status'],
   ];
+  const prefixes = [
+    ['git', 'status', '--short'],
+    ['git', 'clone'],
+    ['git', 'fetch'],
+    ['git', 'pull'],
+    ['git', 'push'],
+    ['git', 'ls-remote'],
+    ['node', '--test'],
+    ['npm', 'run', 'build:native'],
+    ['C:\\Program Files\\Tailscale\\tailscale.exe'],
+    ['C:\\texlive\\2026\\bin\\windows\\xdvipdfmx.exe'],
+    ['C:\\texlive\\2026\\bin\\windows\\xelatex.exe'],
+    ['wsl.exe'],
+  ];
+  fs.writeFileSync(stateFile, prefixes.map(tokens => 'prefix_rule(pattern=' + JSON.stringify(tokens) + ', decision="allow")').join('\n') + '\n');
   for (const tokens of allowed) {
     assert.equal(native.matchSegment({ tokens })?.decision, 'allow', tokens.join(' '));
   }
@@ -101,5 +116,4 @@ test('the migrated 6v Controller policy preserves saved and preauthorized comman
   ]) {
     assert.equal(native.matchSegment({ tokens }), null, tokens.join(' '));
   }
-  assert.equal(fs.readFileSync(DEFAULT_RULES_FILE, 'utf8').trim().split(/\r?\n/).length, 14);
 });

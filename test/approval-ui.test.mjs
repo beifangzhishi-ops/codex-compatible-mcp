@@ -103,9 +103,6 @@ async function createApprovalAppHarness({
     'outputRow',
     'outputLabel',
     'outputText',
-    'handleRow',
-    'handleElement',
-    'copyHandle',
     'approve',
     'approveAlways',
     'deny',
@@ -168,7 +165,6 @@ async function createApprovalAppHarness({
             approval_id: initialApproval.approval_id,
             operation_id: initialApproval.operation_id,
             kind: initialApproval.kind,
-            operation: initialApproval.operation || null,
             state: 'pending',
           } });
           return;
@@ -269,30 +265,6 @@ async function createApprovalAppHarness({
   };
 }
 
-test('reopened approved project restores the workspace handle from read-only status, never reapproves or continues', async () => {
-  const context = '00000000-0000-4000-8000-000000000099';
-  const initial = executionApproval({ kind: 'workspace', operation: 'select_workspace' });
-  const final = terminalExecution({
-    ...initial,
-    state: 'consumed',
-    approval_required: false,
-    workspace_handle: context,
-    workspace_kind: 'registered',
-    exit_code: undefined,
-  });
-  const card = await createApprovalAppHarness({ initialApproval: initial, statusResult: final });
-  await waitFor(() => card.elements.handleElement.textContent === context, 'recovered handle');
-  assert.equal(card.elements.approve.disabled, true);
-  assert.equal(card.elements.deny.disabled, true);
-  card.replayInitial();
-  card.click('approve');
-  assert.equal(card.elements.handleElement.textContent, context);
-  assert.equal(card.elements.handleRow.hidden, false);
-  assert.equal(card.openai.widgetState?.workspace_handle, context);
-  assert.equal(card.calls.filter(x => x.params?.name === 'resolve_pending_action').length, 0);
-  assert.equal(card.calls.filter(x => x.method === 'ui/message').length, 0);
-});
-
 test('reopened execution card displays authenticated saved output without reexecuting', async () => {
   const initial = executionApproval();
   const card = await createApprovalAppHarness({
@@ -323,29 +295,30 @@ test('approval card shows the initial output when execution starts a session', a
   assert.equal(card.elements.outputText.textContent, 'APPROVAL_UI_OK');
 });
 
-test('web-style globals before initialize still trigger one authenticated terminal lookup', async () => {
-  const context = '00000000-0000-4000-8000-000000000088';
-  const initial = executionApproval({ kind: 'workspace', operation: 'select_workspace' });
+test('early globals trigger one authenticated terminal execution lookup', async () => {
   const card = await createApprovalAppHarness({
     globalsBeforeInitialize: true,
-    initialApproval: initial,
-    statusResult: {
-      approval_id: initial.approval_id,
-      operation_id: initial.operation_id,
-      kind: initial.kind,
-      operation: initial.operation,
-      state: 'consumed',
-      workspace_handle: context,
-      workspace_kind: 'registered',
-    },
+    statusResult: terminalExecution({ output: 'saved output' }),
   });
-  await waitFor(() => card.elements.handleElement.textContent === context, 'terminal lookup after early globals');
-  assert.equal(card.elements.handleRow.hidden, false);
+  await waitFor(() => card.elements.outputText.textContent === 'saved output', 'terminal lookup after early globals');
   assert.equal(card.elements.approve.disabled, true);
   assert.equal(card.elements.deny.disabled, true);
-  assert.equal(card.calls.filter((call) => call.params?.name === 'get_approval_status').length, 1);
-  assert.equal(card.calls.filter((call) => call.params?.name === 'resolve_pending_action').length, 0);
-  assert.equal(card.calls.filter((call) => call.method === 'ui/message').length, 0);
+  assert.equal(card.calls.filter(call => call.params?.name === 'get_approval_status').length, 1);
+  assert.equal(card.calls.filter(call => call.params?.name === 'resolve_pending_action').length, 0);
+  assert.equal(card.calls.filter(call => call.method === 'ui/message').length, 0);
+});
+
+test('reopened execution restores matching widget snapshot without permitting approval', async () => {
+  const initial = executionApproval();
+  const card = await createApprovalAppHarness({
+    initialApproval: initial,
+    nonce: null,
+    widgetState: { version: 1, approval_id: initial.approval_id, operation_id: initial.operation_id, kind: 'execution', state: 'consumed', action_failed: false },
+  });
+  assert.equal(card.elements.approve.disabled, true);
+  card.replayInitial();
+  card.click('approve');
+  assert.equal(card.calls.filter(call => call.params?.name === 'resolve_pending_action').length, 0);
 });
 
 test('web-style globals before initialize verify a pending card without duplicating queries', async () => {
@@ -372,31 +345,6 @@ test('administrator approval card states unrestricted Windows permissions and ne
   card.click('approveAlways');
   assert.equal(card.calls.filter(x => x.params?.name === 'resolve_pending_action').length, 0);
   assert.equal(card.elements.approve.disabled, false);
-});
-
-test('reopened card restores matching widgetState while a status query is unavailable, but cannot approve', async () => {
-  const context = '00000000-0000-4000-8000-000000000099';
-  const initial = executionApproval({ kind: 'workspace', operation: 'select_workspace' });
-  const card = await createApprovalAppHarness({
-    initialApproval: initial,
-    nonce: null,
-    widgetState: {
-      version: 1,
-      approval_id: initial.approval_id,
-      operation_id: initial.operation_id,
-      kind: 'workspace',
-      operation: 'select_workspace',
-      state: 'consumed',
-      action_failed: false,
-      workspace_handle: context,
-    },
-  });
-  assert.equal(card.elements.handleElement.textContent, context);
-  assert.equal(card.elements.approve.disabled, true);
-  card.replayInitial();
-  assert.equal(card.elements.handleElement.textContent, context);
-  card.click('approve');
-  assert.equal(card.calls.filter(x => x.params?.name === 'resolve_pending_action').length, 0);
 });
 
 test('reopened pending card requires an authenticated query before enabling approval', async () => {
@@ -768,78 +716,6 @@ test('approval app does not continue while an approved action is retryable', asy
     harness.calls.filter((call) => call.method === 'ui/message').length,
     1,
   );
-});
-
-test('workspace approval publishes its workspace handle before one follow-up', async () => {
-  const workspaceHandle = '00000000-0000-4000-8000-000000000099';
-  const harness = await createApprovalAppHarness({
-    hostCapabilities: { message: { text: {} } },
-    initialApproval: executionApproval({
-      kind: 'workspace',
-      operation: 'select_workspace',
-      command: undefined,
-    }),
-    toolResults: [
-      terminalExecution({
-        kind: 'workspace',
-        operation: 'select_workspace',
-        workspace_handle: workspaceHandle,
-        exit_code: undefined,
-        output: 'Approved and entered workspace.',
-      }),
-    ],
-  });
-  harness.click('approve');
-  await waitFor(
-    () => harness.calls.some((call) => call.method === 'ui/message'),
-    'workspace follow-up',
-  );
-
-  const contextCall = harness.calls.find(
-    (call) => call.method === 'ui/update-model-context',
-  );
-  assert.equal(
-    contextCall.params.structuredContent.workspace_handle,
-    workspaceHandle,
-  );
-  assert.equal(harness.elements.handleRow.hidden, false);
-  assert.equal(harness.elements.handleElement.textContent, workspaceHandle);
-  assert.equal(
-    harness.calls.filter((call) => call.method === 'ui/message').length,
-    1,
-  );
-});
-
-test('workspace handle is not shown for denial, failure or absent context', async () => {
-  const failed = [
-    { state: 'denied', workspace_handle: '00000000-0000-4000-8000-000000000099' },
-    { state: 'consumed', action_failed: true, workspace_handle: '00000000-0000-4000-8000-000000000099' },
-    { state: 'consumed', workspace_handle: undefined },
-  ];
-  for (const overrides of failed) {
-    const harness = await createApprovalAppHarness({
-      hostCapabilities: { message: { text: {} } },
-      initialApproval: executionApproval({ kind: 'workspace', operation: 'select_workspace' }),
-      toolResults: [terminalExecution({ kind: 'workspace', operation: 'select_workspace', exit_code: undefined, ...overrides })],
-    });
-    harness.click(overrides.state === 'denied' ? 'deny' : 'approve');
-    await waitFor(() => harness.calls.some((call) => call.method === 'ui/message'), 'workspace terminal decision');
-    assert.equal(harness.elements.handleRow.hidden, true);
-    assert.equal(harness.elements.handleElement.textContent, '');
-  }
-});
-
-test('successful workspace handle remains visible even when host continuation fails', async () => {
-  const workspaceHandle = '00000000-0000-4000-8000-000000000099';
-  const harness = await createApprovalAppHarness({
-    contextError: 'host unavailable',
-    initialApproval: executionApproval({ kind: 'workspace', operation: 'select_workspace' }),
-    toolResults: [terminalExecution({ kind: 'workspace', operation: 'select_workspace', workspace_handle: workspaceHandle, exit_code: undefined })],
-  });
-  harness.click('approve');
-  await waitFor(() => /handoff failed/i.test(harness.elements.status.textContent), 'handoff error');
-  assert.equal(harness.elements.handleRow.hidden, false);
-  assert.equal(harness.elements.handleElement.textContent, workspaceHandle);
 });
 
 test('denial sends one continuation without introducing another resolver call', async () => {

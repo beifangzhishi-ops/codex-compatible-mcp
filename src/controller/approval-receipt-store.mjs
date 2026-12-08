@@ -27,7 +27,7 @@ export class ApprovalReceiptStore {
     if (this.stateFile && fs.existsSync(this.stateFile)) {
       const data = JSON.parse(fs.readFileSync(this.stateFile, 'utf8').replace(/^\uFEFF/, ''));
       for (const receipt of data?.receipts || []) {
-        if (receipt && typeof receipt.approval_id === 'string' &&
+        if (receipt?.kind === 'execution' && typeof receipt.approval_id === 'string' &&
             Number.isFinite(receipt.saved_at) && receipt.saved_at + this.retentionMs > this.now()) {
           this.receipts.set(receipt.approval_id, receipt);
         }
@@ -69,34 +69,26 @@ export class ApprovalReceiptStore {
       nonce_hash: request.approvalNonceHash.toString('hex'),
       host_session: request.hostSession || null,
       kind: request.kind,
-      ...(request.kind === 'execution'
-        ? { run_as_admin: request.action?.run_as_admin === true } : {}),
-      operation: request.kind === 'workspace' ? request.intent.operation : null,
+      run_as_admin: request.action?.run_as_admin === true,
       environment_id: request.intent.environment_id,
       workspace_id: request.action?.workspace_id || null,
       state: result.state,
       action_failed: result.action_failed === true,
       decision: result.state === 'denied' ? 'deny' : 'approve',
       // Preserve only the bounded initial execution result, never command text.
-      ...(request.kind === 'execution' && result.state !== 'denied' &&
+      ...(result.state !== 'denied' &&
           typeof result.output === 'string'
         ? {
           output: result.output.slice(0, MAX_RECEIPT_OUTPUT_CHARS),
           ...(result.output.length > MAX_RECEIPT_OUTPUT_CHARS
             ? { output_truncated: true } : {}),
         } : {}),
-      ...(request.kind === 'execution' && result.state === 'consumed' &&
+      ...(result.state === 'consumed' &&
           Number.isInteger(result.exit_code)
         ? { exit_code: result.exit_code } : {}),
-      ...(request.kind === 'execution' && result.state === 'consumed' &&
+      ...(result.state === 'consumed' &&
           Number.isInteger(result.session_id)
         ? { session_id: result.session_id } : {}),
-      ...(request.kind === 'workspace' &&
-          request.intent.operation === 'select_workspace' &&
-          result.state === 'consumed' && !result.action_failed &&
-          result.workspace_kind === 'registered' &&
-          typeof result.workspace_handle === 'string'
-        ? { workspace_handle: result.workspace_handle } : {}),
       saved_at: this.now(),
     };
     this.receipts.set(value.approval_id, value);

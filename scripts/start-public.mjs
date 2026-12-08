@@ -1,7 +1,4 @@
 import { spawn } from 'node:child_process';
-import { relocateConfiguredState } from './relocate-state.mjs';
-
-relocateConfiguredState();
 
 const children = new Set();
 let stopping = false;

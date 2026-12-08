@@ -15,21 +15,18 @@ test('authenticated terminal receipt survives Controller restart and active Map 
     const manager = new ApprovalManager({
       now: () => time, terminalRetentionMs: 100, receiptStore: store,
     });
-    const pending = manager.requestWorkspaceAction('select_workspace', {
-      environment_id: 'worker', workspace_id: 'project', workspace_root: 'C:\\project',
-    });
+    const pending = manager.requestExecution({cmd:'echo ok'}, 'worker');
     const { approvalNonce } = manager.prepareAppApproval(pending.approval_id, {
       hostSession: 'conversation-a',
     });
-    manager.claimAppWorkspace(pending.approval_id, approvalNonce, 'conversation-a');
-    const consumed = manager.markAppWorkspaceConsumed(pending.approval_id);
-    const handle = '00000000-0000-4000-8000-000000000099';
+    manager.claimAppExecution(pending.approval_id, approvalNonce, 'conversation-a');
+    const consumed = manager.markAppExecutionConsumed(pending.approval_id);
     manager.recordAppOutcome(pending.approval_id, {
-      ...consumed, workspace_handle: handle, workspace_kind: 'registered',
+      ...consumed, output: 'ok', exit_code: 0,
     });
     assert.equal(manager.readAppStatus(pending.approval_id, approvalNonce, {
       hostSession: 'conversation-a',
-    }).workspace_handle, handle);
+    }).output, 'ok');
 
     time += 200;
     const recovered = new ApprovalManager({
@@ -40,9 +37,9 @@ test('authenticated terminal receipt survives Controller restart and active Map 
       hostSession: 'conversation-a',
     });
     assert.equal(status.state, 'consumed');
-    assert.equal(status.workspace_handle, handle);
+    assert.equal(status.output, 'ok');
     assert.equal(status.approval_required, false);
-    assert.equal(status.operation, 'select_workspace');
+    assert.equal(status.kind, 'execution');
     assert.equal(Object.hasOwn(status, 'nonce_hash'), false);
     assert.throws(() => recovered.readAppStatus(pending.approval_id, 'wrong-nonce', {
       hostSession: 'conversation-a',
@@ -53,24 +50,6 @@ test('authenticated terminal receipt survives Controller restart and active Map 
     assert.throws(() => recovered.getRequest(pending.approval_id), /Unknown or expired/);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('terminal receipts never publish a workspace handle for failed workspace selection', async () => {
-  const manager = new ApprovalManager({ receiptStore: new ApprovalReceiptStore() });
-  {
-    const pending = manager.requestWorkspaceAction('select_workspace', {
-      environment_id: 'worker', workspace_id: 'project', workspace_root: 'C:\\project',
-    });
-    const { approvalNonce } = manager.prepareAppApproval(pending.approval_id);
-    manager.claimAppWorkspace(pending.approval_id, approvalNonce);
-    const consumed = manager.markAppWorkspaceConsumed(pending.approval_id);
-    manager.recordAppOutcome(pending.approval_id, {
-      ...consumed, action_failed: true,
-      workspace_handle: '00000000-0000-4000-8000-000000000099',
-      workspace_kind: 'registered',
-    });
-    assert.equal(manager.readAppStatus(pending.approval_id, approvalNonce).workspace_handle, undefined);
   }
 });
 
@@ -142,11 +121,9 @@ test('receipt storage expires records and bounds total count', () => {
   const manager = new ApprovalManager({ now: () => time, receiptStore: receipts });
   const ids = [];
   for (let i = 0; i < 3; i++) {
-    const pending = manager.requestWorkspaceAction('select_workspace', {
-      environment_id: 'worker', workspace_id: String(i), workspace_root: 'C:\\project',
-    });
+    const pending = manager.requestExecution({cmd:'echo ok'}, 'worker');
     const { approvalNonce } = manager.prepareAppApproval(pending.approval_id);
-    const denied = manager.denyAppWorkspace(pending.approval_id, approvalNonce);
+    const denied = manager.denyAppExecution(pending.approval_id, approvalNonce);
     manager.recordAppOutcome(pending.approval_id, denied);
     ids.push({ id: pending.approval_id, nonce: approvalNonce });
     time += 1;

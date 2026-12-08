@@ -71,6 +71,47 @@ function abortableToolResult(operation, signal) {
   });
 }
 
+function checkInputBudget(history, maxBytes) {
+  if (Buffer.byteLength(JSON.stringify(history), 'utf8') > maxBytes) {
+    throw new Error('Guardian reviewer input budget exceeded');
+  }
+}
+
+class ReviewToolCalls {
+  constructor(tools, maxCalls, invokeTool, signal) {
+    this.allowed = new Set(tools.map(tool => tool.name));
+    this.seen = new Set();
+    this.count = 0;
+    this.maxCalls = maxCalls;
+    this.invokeTool = invokeTool;
+    this.signal = signal;
+  }
+
+  async run({ id, name, argumentsJson }, { invalidCall, invalidArguments, preferSignalReason = false }) {
+    if (++this.count > this.maxCalls) throw new Error('Guardian tool-call budget exceeded');
+    if (!id || this.seen.has(id) || !this.allowed.has(name)) throw new Error(invalidCall);
+    this.seen.add(id);
+    let args;
+    try {
+      args = JSON.parse(argumentsJson || '{}');
+      if (!args || Array.isArray(args) || typeof args !== 'object') throw new Error('Invalid tool arguments');
+    } catch (error) {
+      return toolErrorResult(invalidArguments ? new Error(invalidArguments) : error);
+    }
+    try {
+      const { invokeTool, signal } = this;
+      return await abortableToolResult(invokeTool(name, args, { signal }), signal);
+    } catch (error) {
+      if (this.signal?.aborted) throw (preferSignalReason ? this.signal.reason || error : error);
+      return toolErrorResult(error);
+    }
+  }
+}
+
+function boundedToolText(value) {
+  return String(value).slice(0, 20_000);
+}
+
 export class CpaReviewClient {
   constructor({
     apiKey, model = 'codex-auto-review',
@@ -116,16 +157,11 @@ export class CpaReviewClient {
   async complete({ instructions, prompt, schema = null, tools, invokeTool, signal, onRequestRetry }) {
     if (!this.apiKey) throw new Error('CPA reviewer API key is not configured');
     const requestTools = tools || [];
-    const validTools = new Set(requestTools.map((tool) => tool.name));
-    const seenCalls = new Set();
+    const toolLoop = new ReviewToolCalls(requestTools, this.maxToolCalls, invokeTool, signal);
     const history = [{ role: 'developer', content: instructions }, { role: 'user', content: prompt }];
-    let toolCalls = 0;
     for (let round = 0; round < this.maxTurns; round++) {
       if (signal?.aborted) throw signal.reason || new Error('Guardian review cancelled');
-      const input = JSON.stringify(history);
-      if (Buffer.byteLength(input, 'utf8') > this.maxInputBytes) {
-        throw new Error('Guardian reviewer input budget exceeded');
-      }
+      checkInputBudget(history, this.maxInputBytes);
       const data = await this.requestJson('/responses', {
         method: 'POST',
         headers: {
@@ -160,41 +196,18 @@ export class CpaReviewClient {
       if (calls.length === 0) {
         const result = messageText(data.output);
         if (!result) throw new Error('CPA reviewer returned no final message');
-        return { text: result, rounds: round + 1, toolCalls };
+        return { text: result, rounds: round + 1, toolCalls: toolLoop.count };
       }
       for (const call of calls) {
-        if (++toolCalls > this.maxToolCalls) throw new Error('Guardian tool-call budget exceeded');
-        if (!call.call_id || seenCalls.has(call.call_id) || !validTools.has(call.name)) {
-          throw new Error('CPA reviewer returned unknown or duplicate tool call');
-        }
-        seenCalls.add(call.call_id);
-        let args;
-        let toolResult;
-        try {
-          args = JSON.parse(call.arguments || '{}');
-          if (args === null || typeof args !== 'object' || Array.isArray(args)) {
-            throw new Error('Tool arguments must be a JSON object');
-          }
-        } catch {
-          toolResult = toolErrorResult(new Error('Tool arguments must be valid JSON object'));
-        }
-        if (toolResult === undefined) {
-          try {
-            toolResult = await abortableToolResult(
-              invokeTool(call.name, args, { signal }), signal,
-            );
-          } catch (error) {
-            if (signal?.aborted) throw signal.reason || error;
-            toolResult = toolErrorResult(error);
-          }
-        }
-        const resultPayload = Array.isArray(toolResult)
-          ? toolResult : String(toolResult);
+        const result = await toolLoop.run({ id: call.call_id, name: call.name, argumentsJson: call.arguments }, {
+          invalidCall: 'CPA reviewer returned unknown or duplicate tool call',
+          invalidArguments: 'Tool arguments must be valid JSON object',
+          preferSignalReason: true,
+        });
         history.push({
           type: 'function_call_output',
           call_id: call.call_id,
-          output: Array.isArray(resultPayload)
-            ? resultPayload : resultPayload.slice(0, 20_000),
+          output: Array.isArray(result) ? result : boundedToolText(result),
         });
       }
     }
@@ -207,11 +220,10 @@ export class ChatReviewClient extends CpaReviewClient {
   async complete({ instructions, prompt, schema=null, tools=[], invokeTool, signal, onRequestRetry }) {
     if (!this.apiKey) throw Error('Reviewer API key is not configured');
     const history=[{role:'system',content:instructions},{role:'user',content:prompt}];
-    const allowed=new Set(tools.map(t=>t.name)), seen=new Set();
-    let toolCalls=0;
+    const toolLoop = new ReviewToolCalls(tools, this.maxToolCalls, invokeTool, signal);
     for(let round=0;round<this.maxTurns;round++) {
       if(signal?.aborted) throw signal.reason;
-      if(Buffer.byteLength(JSON.stringify(history),'utf8')>this.maxInputBytes) throw Error('Guardian reviewer input budget exceeded');
+      checkInputBudget(history, this.maxInputBytes);
       const data=await this.requestJson('/chat/completions',{
         method:'POST',headers:{Authorization:'Bearer '+this.apiKey,'Content-Type':'application/json'},signal,
         body:JSON.stringify({model:this.model,messages:history,tools:tools.map(({type,...fn})=>({type:'function',function:fn})),tool_choice:'auto',
@@ -223,25 +235,17 @@ export class ChatReviewClient extends CpaReviewClient {
       const calls=message.tool_calls||[];
       if(!calls.length) {
         if(typeof message.content!=='string'||!message.content.trim()) throw Error('Reviewer returned no final message');
-        return {text:message.content,rounds:round+1,toolCalls};
+        return {text:message.content,rounds:round+1,toolCalls:toolLoop.count};
       }
       history.push({role:'assistant',content:message.content??null,tool_calls:calls,...(message.reasoning_content?{reasoning_content:message.reasoning_content}:{})});
       for(const call of calls) {
-        const name=call.function?.name;
-        if(++toolCalls>this.maxToolCalls) throw Error('Guardian tool-call budget exceeded');
-        if(!call.id || seen.has(call.id)||!allowed.has(name)) throw Error('Invalid reviewer tool call');
-        seen.add(call.id);
-        let args,result;
-        try{args=JSON.parse(call.function.arguments||'{}');if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Invalid tool arguments');}
-        catch(error){result=toolErrorResult(error);}
-        if(result===undefined) {
-          try{result=await abortableToolResult(invokeTool(name,args,{signal}),signal);}
-          catch(error){if(signal?.aborted)throw error;result=toolErrorResult(error);}
-        }
+        const result = await toolLoop.run({ id: call.id, name: call.function?.name, argumentsJson: call.function?.arguments }, {
+          invalidCall: 'Invalid reviewer tool call',
+        });
         if(Array.isArray(result)) {
           const parts=result.map(p=>p.type==='input_image'?{type:'image_url',image_url:{url:p.image_url}}:{type:'text',text:String(p.text||'')});
           history.push({role:'tool',tool_call_id:call.id,content:parts});
-        } else history.push({role:'tool',tool_call_id:call.id,content:String(result).slice(0,20000)});
+        } else history.push({role:'tool',tool_call_id:call.id,content:boundedToolText(result)});
       }
     }
     throw Error('Guardian turn limit exceeded');

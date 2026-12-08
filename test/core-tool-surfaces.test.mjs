@@ -167,20 +167,6 @@ function runtimeStub() {
     },
     fileService: {},
     approvalManager: {
-      requestWorkspaceAction: (operation, intent, justification) => ({
-          approval_id: '00000000-0000-4000-8000-000000000002',
-          operation_id: '00000000-0000-4000-8000-000000000005',
-          state: 'pending',
-          kind: 'workspace',
-          operation,
-          environment_id: intent.environment_id,
-          workspace_id: intent.workspace_id,
-          workspace_root: intent.workspace_root,
-          workspace_registered: intent.workspace_registered,
-          justification,
-          expires_at: new Date(Date.now() + 60_000).toISOString(),
-          intent_sha256: 'b'.repeat(64),
-      }),
       prepareAppApproval: () => ({
         request: {
           approval_id: '00000000-0000-4000-8000-000000000003',

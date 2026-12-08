@@ -1,6 +1,4 @@
 export const APPROVAL_UI_URI = 'ui://ccm/approval-v3.html';
-export const PREVIOUS_APPROVAL_UI_URI = 'ui://ccm/approval-v2.html';
-export const LEGACY_APPROVAL_UI_URI = 'ui://ccm/approval-v1.html';
 
 export const APPROVAL_UI_HTML = String.raw`<!doctype html>
 <html lang="en">
@@ -69,15 +67,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
       overflow-wrap: anywhere;
       user-select: text;
     }
-    #handleRow { margin-top: 12px; }
-    #handleElement {
-      display: block; padding: 8px; margin-top: 5px;
-      font: 12px/1.5 ui-monospace, Consolas, monospace;
-      user-select: text; overflow-wrap: anywhere;
-      border-radius: 7px;
-      background: color-mix(in srgb, currentColor 7%, transparent);
-    }
-    #copyHandle { margin-top: 7px; }
     #actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
     button {
       border: 0;
@@ -112,11 +101,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
       <summary id="outputLabel">Execution output</summary>
       <pre id="outputText"></pre>
     </details>
-    <div id="handleRow" hidden>
-      <div class="label">Workspace handle (workspace_handle)</div>
-      <code id="handleElement"></code>
-      <button id="copyHandle" type="button">Copy handle</button>
-    </div>
     <div id="actions">
       <button id="deny" type="button" disabled>Deny</button>
       <button id="approve" type="button" disabled>Approve once</button>
@@ -152,9 +136,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
       const outputRow = document.getElementById("outputRow");
       const outputLabel = document.getElementById("outputLabel");
       const outputText = document.getElementById("outputText");
-      const handleRow = document.getElementById("handleRow");
-      const handleElement = document.getElementById("handleElement");
-      const copyHandle = document.getElementById("copyHandle");
       const approve = document.getElementById("approve");
       const approveAlways = document.getElementById("approveAlways");
       const deny = document.getElementById("deny");
@@ -203,24 +184,15 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
         approvalNonce = hidden.approval_nonce || null;
         verified = false;
         finalOutcome = null;
-        handleRow.hidden = true;
-        handleElement.textContent = '';
         renderOutput(null);
-        copyHandle.textContent = 'Copy handle';
         retryDecision = null;
-        const workspaceAction = structured.kind === "workspace";
-        const administratorAction = !workspaceAction && structured.run_as_admin === true;
-        title.textContent = workspaceAction
-          ? "CCM requests workspace access"
-          : administratorAction
-            ? "CCM requests Windows administrator execution"
-            : "CCM requests full-access execution";
-        justification.textContent = structured.justification ||
-          (workspaceAction
-            ? "Allow this frozen workspace action?"
-            : administratorAction
-              ? "Run this command once with unrestricted Windows administrator permissions?"
-              : "Run this command once with full-access outside the CCM sandbox?");
+        const administratorAction = structured.run_as_admin === true;
+        title.textContent = administratorAction
+          ? "CCM requests Windows administrator execution"
+          : "CCM requests full-access execution";
+        justification.textContent = structured.justification || (administratorAction
+          ? "Run this command once with unrestricted Windows administrator permissions?"
+          : "Run this command once with full-access outside the CCM sandbox?");
         workspace.textContent = [
           structured.workspace_id,
           structured.workspace_root
@@ -237,10 +209,8 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
         } else {
           policyScope.textContent = "";
         }
-        command.textContent = workspaceAction
-          ? "Enter this exact registered workspace."
-          : (structured.command || "");
-        approve.textContent = workspaceAction ? "Approve" : "Approve once";
+        command.textContent = structured.command || "";
+        approve.textContent = "Approve once";
         approveAlways.hidden = !policyPersistable;
         approveAlways.disabled = !policyPersistable;
         if (structured.policy_auto_approved) {
@@ -275,11 +245,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
         updateHeight();
       }
 
-      function validHandle(value) {
-        return typeof value === 'string' &&
-          /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
-      }
-
       function isTerminal(value) {
         return ['consumed', 'denied', 'execution_unknown'].includes(value?.state);
       }
@@ -302,17 +267,7 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
         approve.disabled = true;
         approveAlways.disabled = true;
         deny.disabled = true;
-        handleRow.hidden = true;
-        handleElement.textContent = '';
         renderOutput(value);
-        const workspaceSuccess = value.kind === 'workspace' &&
-          value.operation === 'select_workspace' &&
-          value.state === 'consumed' && value.action_failed !== true &&
-          validHandle(value.workspace_handle);
-        if (workspaceSuccess) {
-          handleElement.textContent = value.workspace_handle;
-          handleRow.hidden = false;
-        }
         const message = value.result_unavailable
           ? 'Approval has finished; the original outcome is no longer available.'
           : value.state === 'denied'
@@ -321,9 +276,7 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
               ? 'Execution outcome is unknown.'
               : value.action_failed
                 ? 'Approved, but the action failed.'
-                : workspaceSuccess
-                  ? 'Approved and entered the workspace.'
-                  : value.state === 'consumed'
+                : value.state === 'consumed'
                     ? value.session_id != null
                       ? 'Approved and started. Session ID: ' + value.session_id + '.'
                       : value.exit_code != null
@@ -339,14 +292,8 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           approval_id: approval?.approval_id,
           operation_id: approval?.operation_id,
           kind: approval?.kind,
-          operation: approval?.operation || null,
           state: value.state,
           action_failed: value.action_failed === true,
-          ...(value.kind === 'workspace' &&
-            value.operation === 'select_workspace' &&
-            value.state === 'consumed' && !value.action_failed &&
-            validHandle(value.workspace_handle)
-            ? { workspace_handle: value.workspace_handle } : {}),
         };
       }
 
@@ -363,7 +310,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
             saved.approval_id !== approval?.approval_id ||
             saved.operation_id !== approval?.operation_id ||
             saved.kind !== approval?.kind ||
-            saved.operation !== (approval?.operation || null) ||
             !isTerminal(saved)) return;
         renderTerminal(saved, { unverified: true });
       }
@@ -388,8 +334,7 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           const value = result.structuredContent;
           if (value.approval_id !== approval.approval_id ||
               value.operation_id !== approval.operation_id ||
-              value.kind !== approval.kind ||
-              (value.operation || null) !== (approval.operation || null)) {
+              value.kind !== approval.kind) {
             throw new Error('Approval identity mismatch');
           }
           if (isTerminal(value)) {
@@ -402,8 +347,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           } else if (value.state === 'pending' || value.state === 'approved_retryable') {
             // A valid nonce-authenticated Controller result is authoritative.
             finalOutcome = null;
-            handleRow.hidden = true;
-            handleElement.textContent = '';
             verified = true;
             busy = false;
             approve.disabled = false;
@@ -411,7 +354,7 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
             approveAlways.disabled = !canSavePolicy(approval);
             approve.textContent = value.state === 'approved_retryable'
               ? 'Retry approved action'
-              : approval.kind === 'workspace' ? 'Approve' : 'Approve once';
+              : 'Approve once';
             setStatus(value.state === 'approved_retryable'
               ? 'Previously approved action can be retried.'
               : 'Waiting for your decision.');
@@ -427,18 +370,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           }
         }
       }
-
-      copyHandle.addEventListener('click', async () => {
-        if (handleRow.hidden || !handleElement.textContent) return;
-        try {
-          if (!window.navigator?.clipboard?.writeText) throw new Error('Clipboard unavailable');
-          await window.navigator.clipboard.writeText(handleElement.textContent);
-          copyHandle.textContent = 'Copied';
-        } catch {
-          copyHandle.textContent = 'Select the handle above to copy';
-        }
-        updateHeight();
-      });
 
       function appendContinuationWarning(text) {
         const current = status.textContent.trim();
@@ -462,7 +393,6 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           operation_id: structured?.operation_id,
           state: structured?.state,
           kind: structured?.kind,
-          operation: structured?.operation,
           run_as_admin: structured?.run_as_admin === true || approval?.run_as_admin === true,
           thread_id: structured?.thread_id || approval?.thread_id,
           workspace_handle: structured?.workspace_handle,
@@ -548,20 +478,16 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
         if (decision === "approve_always" && !canSavePolicy(approval)) {
           return;
         }
-        if (approval.kind !== "workspace" &&
-            (decision === "approve" || decision === "approve_always")) {
+        if (decision === "approve" || decision === "approve_always") {
           retryDecision = decision;
         }
         setBusy(true);
-        const workspaceAction = approval.kind === "workspace";
         setStatus(
           decision === "deny"
             ? "Denying request…"
             : decision === "approve_always"
               ? "Executing and saving a global command rule…"
-              : workspaceAction
-                ? "Applying approved workspace action…"
-                : "Executing approved action…"
+              : "Executing approved action\u2026"
         );
         try {
           const result = await request("tools/call", {
@@ -591,13 +517,9 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
           if (structured.state === "execution_unknown") {
             setStatus(structured.output || "Execution outcome is unknown.", true);
           } else if (structured.action_failed) {
-            setStatus(structured.output || "The approved workspace action was not performed.", true);
+            setStatus(structured.output || "The approved command was not performed.", true);
           } else if (structured.state === "denied") {
-            setStatus(
-              workspaceAction
-                ? "Denied. No workspace change was made."
-                : "Denied. The command was not dispatched."
-            );
+            setStatus("Denied. The command was not dispatched.");
           } else if (structured.policy_save_failed) {
             setStatus(
               "Approved and executed, but the persistent policy was not saved. " +
@@ -612,20 +534,10 @@ export const APPROVAL_UI_HTML = String.raw`<!doctype html>
             setStatus("Approved and started. Session ID: " + structured.session_id);
           } else if (structured.exit_code != null) {
             setStatus("Approved and completed with exit code " + structured.exit_code + ".");
-          } else if (structured.workspace_handle) {
-            setStatus(structured.output || "Approved and entered workspace.");
           } else {
             setStatus(structured.output || "Decision recorded.");
           }
           renderOutput(structured);
-          if (workspaceAction && decision === 'approve' &&
-              !structured.action_failed && structured.state === 'consumed' &&
-              typeof structured.workspace_handle === 'string' &&
-              /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(structured.workspace_handle)) {
-            handleElement.textContent = structured.workspace_handle;
-            handleRow.hidden = false;
-            updateHeight();
-          }
           approve.disabled = true;
           approveAlways.disabled = true;
           deny.disabled = true;

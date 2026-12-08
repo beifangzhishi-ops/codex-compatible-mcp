@@ -51,6 +51,12 @@ for(const [Client,toolResponse,final] of [
     await assert.rejects(client.complete({instructions:'test',prompt:'test',tools,signal:controller.signal,onRequestRetry:()=>controller.abort()}),{name:'AbortError'});
     assert.equal(attempts,1);
   });
+  test(Client.name+' rejects duplicate tool IDs without invoking twice',async()=>{
+    let invoked=0;
+    const client=new Client({apiKey:'fixture',fetchImpl:async()=>toolResponse});
+    await assert.rejects(client.complete({instructions:'test',prompt:'test',tools,invokeTool:async()=>{invoked++;return 'ok';}}),error=>reviewErrorDetails(error).error_category==='invalid_tool_call');
+    assert.equal(invoked,1);
+  });
   test(Client.name+' classifies turn and tool budgets separately',async()=>{
     const client=new Client({apiKey:'fixture',maxTurns:1,fetchImpl:async()=>toolResponse});
     await assert.rejects(client.complete({instructions:'test',prompt:'test',tools,invokeTool:async()=>''}),error=>reviewErrorDetails(error).error_category==='turn_limit');

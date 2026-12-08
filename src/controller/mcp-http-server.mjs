@@ -19,8 +19,6 @@ import { registerAudioProbe, registerAudioProbeResources } from '../tools/audio-
 import {
   APPROVAL_UI_HTML,
   APPROVAL_UI_URI,
-  LEGACY_APPROVAL_UI_URI,
-  PREVIOUS_APPROVAL_UI_URI,
 } from '../ui/approval-app.mjs';
 import {
   USER_INPUT_UI_HTML,
@@ -56,7 +54,7 @@ function createProtocolServer(
     APPROVAL_UI_URI,
     {
       title: 'CCM approval',
-      description: 'User approval card for one frozen CCM execution or workspace action.',
+      description: 'User approval card for one frozen CCM execution.',
       mimeType: 'text/html;profile=mcp-app',
     },
     async () => ({
@@ -68,34 +66,6 @@ function createProtocolServer(
       }],
     }),
   );
-  // Old conversations may retain the original URI. Serve one implementation,
-  // not two diverging approval code paths.
-  server.registerResource(
-    'ccm-approval-legacy-ui',
-    LEGACY_APPROVAL_UI_URI,
-    { title: 'CCM approval (legacy URI)', mimeType: 'text/html;profile=mcp-app' },
-    async () => ({
-      contents: [{
-        uri: LEGACY_APPROVAL_UI_URI,
-        mimeType: 'text/html;profile=mcp-app',
-        text: APPROVAL_UI_HTML,
-      }],
-    }),
-  );
-
-  server.registerResource(
-    'ccm-approval-v2-ui',
-    PREVIOUS_APPROVAL_UI_URI,
-    { title: 'CCM approval (previous URI)', mimeType: 'text/html;profile=mcp-app' },
-    async () => ({
-      contents: [{
-        uri: PREVIOUS_APPROVAL_UI_URI,
-        mimeType: 'text/html;profile=mcp-app',
-        text: APPROVAL_UI_HTML,
-      }],
-    }),
-  );
-
   server.registerResource(
     'ccm-user-input-ui',
     USER_INPUT_UI_URI,
