@@ -1,4 +1,4 @@
-﻿# CCM Project Direction
+# CCM Project Direction
 
 CCM (**Codex-Compatible MCP**) is an independent MCP execution harness, with Codex upstream as the normative source for behavior outside GPT Host integration.
 
@@ -18,7 +18,7 @@ The Controller's HTTP MCP registration is in `src/controller/mcp-http-server.mjs
 
 ## Codex parity rule
 
-Read `AGENTS.md` before work. Outside Host-specific integration, use the actual upstream Codex implementation and pinned commit evidence as the behavior reference; do not invent substitutes or retain unapproved incompatible semantics. A module's passing tests never demonstrate full-project parity. The README and parity audit identify the coverage and known gaps.
+Read `AGENTS.md` before work. Outside Host-specific integration, use the actual upstream Codex implementation and pinned commit evidence as the behavior reference; do not invent substitutes or retain unapproved incompatible semantics. A module's passing tests never demonstrate full-project parity. The development guide and parity audit identify the coverage and known gaps.
 
 ## Host integration
 
@@ -27,7 +27,7 @@ Read `AGENTS.md` before work. Outside Host-specific integration, use the actual 
 - The Host can orchestrate multiple calls in Code Mode or by its own mechanisms, without CCM implementing another orchestration engine.
 - ChatGPT's native attachment binding is expressed through the specific tool's `openai/fileParams` metadata.
 - App-only approval/input reads, submissions, and results have independent MCP App visibility constraints. User input, including sensitive values, is delivered through the App rather than model-generated arguments.
-- Client behavior and incompatibilities are documented in `README.md`. In particular, Host-side long process polling needs real-client acceptance testing; CCM does not promise reliability beyond the MCP results it actually returns.
+- Client behavior and incompatibilities are documented in `docs/development.md`. In particular, Host-side long process polling needs real-client acceptance testing; CCM does not promise reliability beyond the MCP results it actually returns.
 
 ## Development and acceptance
 
@@ -37,7 +37,7 @@ A change is complete only after:
 
 1. Targeted tests and the full applicable regression suite pass.
 2. `git diff --check` and documented repository consistency checks pass.
-3. `README.md` and `AGENTS.md` accurately describe the current behavior.
+3. The English and Chinese homepages, detailed guides and `AGENTS.md` accurately describe the current behavior.
 4. Changes are committed and pushed to the remote repository.
 5. 6v and noha use the exact same reviewed commit and their affected services are restarted and healthy. If a Worker is unavailable, report deployment as partial; do not overwrite local changes.
 
