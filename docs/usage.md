@@ -6,6 +6,8 @@ Start at the private management page (http://127.0.0.1:4193/). Register a direct
 
 ## Everyday workflow
 
+The management page uses independently collapsible panels for settings and each Worker. Settings start collapsed and Worker projects start expanded; the browser remembers panel preferences across refreshes. Searching for projects expands matching Worker panels.
+
 1. Register the project directory in the private management page.
 2. Copy the workspace handle into the AI conversation with your task.
 3. The assistant uses CCM tools to inspect and work in that workspace. Review approval cards if manual approval is enabled.

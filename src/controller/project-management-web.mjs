@@ -11,6 +11,14 @@ const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('
 const cookieName = 'ccm_project_session';
 const ttl = 12 * 60 * 60_000;
 const script = `
+document.querySelectorAll('[data-panel]').forEach(panel=>{
+  const key='ccm.management.panel.'+panel.dataset.panel;
+  try{
+    const saved=localStorage.getItem(key);
+    if(saved!==null&&!panel.hasAttribute('data-panel-reveal'))panel.open=saved==='open';
+  }catch{}
+  panel.addEventListener('toggle',()=>{try{localStorage.setItem(key,panel.open?'open':'closed');}catch{}});
+});
 document.querySelectorAll('[data-guardian-edit]').forEach(form=>{
   const provider=form.elements.provider_id,model=form.elements.model_target,effort=form.elements.reasoning_effort;
   const choices=Array.from(model.options).map(o=>o.cloneNode(true));
@@ -44,7 +52,10 @@ if(projectSearch){
       const name=project.querySelector('.project-info strong').textContent.toLowerCase();
       const path=project.querySelector('.project-path').textContent.toLowerCase();
       project.hidden=!!query&&!name.includes(query)&&!path.includes(query);
-      if(!project.hidden)count++;
+      if(!project.hidden){
+        count++;
+        if(query)project.closest('[data-panel]').open=true;
+      }
     }
     status.textContent=query?(count?'匹配 '+count+' / '+projects.length+' 个项目':'未找到匹配的项目'):'';
   };
@@ -107,7 +118,8 @@ const projectStyle = '.project{display:flex;flex-wrap:wrap;align-items:center;ga
 const searchStyle = '.project[hidden]{display:none}.project-search{margin:14px 0}.project-search input{margin-top:6px}.project-search-status:not(:empty){display:block;margin-top:6px}';
 const policyStyle = '.execution-rule[hidden]{display:none}.execution-rule{padding:8px 10px;margin:8px 0}.execution-rule summary{cursor:pointer;display:flex;align-items:center;gap:8px}.execution-rule summary::before{content:"▸";color:#536274}.execution-rule[open] summary::before{content:"▾"}.execution-command{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;font:14px monospace}.execution-decision{white-space:nowrap;font-size:13px}.execution-policy textarea{width:100%;box-sizing:border-box;font:14px monospace;padding:8px;border:1px solid #bac4d1;border-radius:8px;resize:vertical}.execution-policy details{margin-top:10px}.execution-policy summary{cursor:pointer}.execution-policy form button{margin-top:4px}';
 const guardianStyle='.guardian input[type=checkbox]{width:auto}.guardian-health-healthy{color:#19763a}.guardian-health-error{color:#a22424}.guardian-health-checking{color:#926312}.guardian-health-unknown,.guardian-health-disabled{color:#536274}.guardian [data-guardian-drag]{cursor:grab}.guardian details{margin:8px 0}.guardian article{padding:10px}.guardian .actions button{padding:6px 10px}';
-const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+policyStyle+guardianStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
+const panelStyle='.management-panel{background:white;border:1px solid #dce1e8;border-radius:12px;padding:0 16px;margin:10px 0}.management-panel>summary{display:flex;align-items:center;gap:10px;cursor:pointer;padding:12px 0;font-size:18px;font-weight:650;overflow-wrap:anywhere;list-style:none}.management-panel>summary::-webkit-details-marker{display:none}.management-panel>summary::before{content:"▸";color:#536274;flex:none}.management-panel[open]>summary::before{content:"▾"}.management-panel[open]{padding-bottom:16px}.management-panel[open]>summary{margin-bottom:8px;border-bottom:1px solid #dce1e8}.management-panel>summary:focus-visible{outline:2px solid #253f67;outline-offset:2px}.management-panel>summary small{font-size:13px;font-weight:400;margin-left:auto;text-align:right}';
+const html = (body) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CCM 管理</title><style>'+style+projectStyle+searchStyle+policyStyle+guardianStyle+panelStyle+'</style><main>'+body+'</main><script>'+script+'</script></html>';
 function send(res, status, body, headers = {}) {
   res.writeHead(status, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-"+scriptHash+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...headers});
   res.end(html(body));
@@ -120,10 +132,13 @@ function hidden(name,value) { return '<input type="hidden" name="'+escape(name)+
 function form(action, csrf, fields, label, extra='', buttonClass='') {
   return '<form method="post" action="/" '+extra+'>'+hidden('csrf',csrf)+hidden('action',action)+fields+'<button class="'+buttonClass+'">'+label+'</button></form>';
 }
+function panel(id,title,{className='',open=false,reveal=false,status=''}={}) {
+  return '<details class="management-panel'+(className?' '+className:'')+'" data-panel="'+escape(id)+'"'+(open||reveal?' open':'')+(reveal?' data-panel-reveal':'')+'><summary><span>'+escape(title)+'</span>'+(status?'<small>'+escape(status)+'</small>':'')+'</summary>';
+}
 function fullAccessSection(grants, csrf) {
   const labels = ['1 分钟','5 分钟','30 分钟','1 小时','6 小时','1 天','7 天'];
   const options = FULL_ACCESS_DURATIONS.map((seconds,i) => '<option value="'+seconds+'"'+(seconds===21600?' selected':'')+'>'+labels[i]+'</option>').join('');
-  let body = '<section><h2>全权限</h2><p class="muted">适用所有 Worker，不包含 Windows 管理员权限。</p>'+
+  let body = panel('full-access','全权限',{status:grants.length?grants.length+' 项有效授权':''})+'<p class="muted">适用所有 Worker，不包含 Windows 管理员权限。</p>'+
     form('grant_issue',csrf,'<label>授权时长<select name="duration_seconds">'+options+'</select></label>','签发全权限');
   for (const grant of grants) {
     const id = grant.full_access_grant_id;
@@ -132,11 +147,11 @@ function fullAccessSection(grants, csrf) {
       form('grant_revoke',csrf,hidden('grant_id',id),'撤销','','danger')+'</div></article>';
   }
   if (!grants.length) body += '<p class="muted">暂无有效授权</p>';
-  return body+'</section>';
+  return body+'</details>';
 }
 function globalRulesSection(rules, csrf) {
-  return '<section><h2>全局规则</h2><p class="muted">保存后，下次调用 get_global_rules 即读取最新规则，无需重启 CCM 或刷新工具。</p>'+
-    form('rules_save',csrf,hidden('revision',rules.revision)+'<label>模型全局规则<textarea name="rules" rows="10" maxlength="'+MAX_GLOBAL_RULES_LENGTH+'" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #bac4d1;border-radius:8px;resize:vertical">\n'+escape(rules.text)+'</textarea></label>','保存规则')+'</section>';
+  return panel('global-rules','全局规则')+'<p class="muted">保存后，下次调用 get_global_rules 即读取最新规则，无需重启 CCM 或刷新工具。</p>'+
+    form('rules_save',csrf,hidden('revision',rules.revision)+'<label>模型全局规则<textarea name="rules" rows="10" maxlength="'+MAX_GLOBAL_RULES_LENGTH+'" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #bac4d1;border-radius:8px;resize:vertical">\n'+escape(rules.text)+'</textarea></label>','保存规则')+'</details>';
 }
 const decisionLabels = {allow:'放行 · Allow',prompt:'审批 · Prompt',forbidden:'禁止 · Forbidden'};
 function policyFields(tokens, decision) {
@@ -147,7 +162,7 @@ function executionRulesSection(policy, csrf) {
   if (!policy) return '';
   const simple = simpleRules(policy.text);
   const revision = hidden('revision',policy.revision);
-  let body='<section class="execution-policy"><h2>执行权限规则</h2><p class="muted">所有 Worker 和工作区即时生效。未匹配规则时正常沙箱执行。</p>';
+  let body=panel('execution-policy','执行权限规则',{className:'execution-policy'})+'<p class="muted">所有 Worker 和工作区即时生效。未匹配规则时正常沙箱执行。</p>';
   if (simple) {
     body+='<label>搜索命令规则<input id="execution-rule-search" type="search" autocomplete="off" placeholder="命令、参数或决策"></label><small id="execution-rule-search-status" role="status"></small><p class="muted">'+simple.rows.length+' 条规则</p>';
     for (const row of simple.rows) {
@@ -160,12 +175,12 @@ function executionRulesSection(policy, csrf) {
     body+='<details><summary>＋ 添加规则</summary>'+form('execution_rule_add',csrf,revision+policyFields([], 'prompt'),'添加规则')+'</details>';
   } else body+='<p class="muted">当前文件包含高级规则，请使用原始编辑器。</p>';
   body+='<details'+(simple?'':' open')+'><summary>编辑原始 .rules 文件</summary>'+form('execution_rules_save',csrf,revision+'<label>原始规则<textarea name="policy" rows="12">\n'+escape(policy.text)+'</textarea></label>','保存执行权限规则')+'</details>';
-  return body+'</section>';
+  return body+'</details>';
 }
 function oauthSection(data,csrf) {
   if (!data) return '';
-  if (data.error) return '<section><h2>OAuth</h2><p>OAuth 服务暂不可用</p></section>';
-  let body='<section><h2>OAuth 授权</h2><div class="actions">'+
+  if (data.error) return panel('oauth','OAuth 授权',{status:'服务暂不可用'})+'<p>OAuth 服务暂不可用</p></details>';
+  let body=panel('oauth','OAuth 授权')+'<div class="actions">'+
     form('oauth_copy',csrf,'','复制授权密钥','data-oauth-copy')+
     form('oauth_rotate',csrf,'','一键轮换密钥','data-oauth-confirm="轮换密钥？现有授权仍然有效。"')+
     form('oauth_revoke_all',csrf,'','撤销全部授权','data-oauth-confirm="所有客户端均需重新授权，确认？"','danger')+
@@ -179,7 +194,7 @@ function oauthSection(data,csrf) {
     for(const e of data.events) body+='<p class="muted">'+escape(e.time)+' · '+escape(e.event)+' '+escape(e.ip || '')+' '+escape(e.outcome || '')+'</p>';
     body+='</details>';
   }
-  return body+'</section>';
+  return body+'</details>';
 }
 function guardianSection(data,csrf) {
   if(!data)return '';
@@ -195,7 +210,7 @@ function guardianSection(data,csrf) {
     select('model_target',data.models.map(x=>option(x.id,x.model,x.id===m.id,' data-provider="'+escape(x.provider_id)+'" data-efforts="'+escape(JSON.stringify(guardianEffortOptions(x)))+'"')).join(''))+
     select('reasoning_effort',guardianEffortOptions(m).map(v=>option(v,v,v===m.reasoning_effort)).join(''))+
     input('timeout_ms',m.timeout_ms,'\u8d85\u65f6 (ms)','number')+check('enabled',m.enabled,'\u542f\u7528');
-  let body='<section class="guardian"><h2>\u81ea\u52a8\u5ba1\u6279</h2>'+form('guardian_toggle',csrf,fields()+input('timeout_ms',data.timeout_ms,'Total timeout (ms)','number')+check('enabled',data.enabled,'\u542f\u7528\u81ea\u52a8\u5ba1\u6279'),'\u4fdd\u5b58')+
+  let body=panel('guardian','自动审批',{className:'guardian',status:data.enabled?'已启用':'已停用'})+form('guardian_toggle',csrf,fields()+input('timeout_ms',data.timeout_ms,'Total timeout (ms)','number')+check('enabled',data.enabled,'\u542f\u7528\u81ea\u52a8\u5ba1\u6279'),'\u4fdd\u5b58')+
     '<p class="muted">\u6309\u4f18\u5148\u7ea7\u4ece\u4e0a\u5230\u4e0b\u8c03\u7528\uff1b\u62d2\u7edd\u4e0d\u5207\u6362\u6a21\u578b\u3002</p>'+form('guardian_test',csrf,fields(),'\u5168\u90e8\u68c0\u6d4b');
   for(const [i,m] of data.models.entries()){
     const h=m.health||{},p=data.providers.find(p=>p.id===m.provider_id);
@@ -206,7 +221,7 @@ function guardianSection(data,csrf) {
   }
   body+='<h3>Providers</h3>';
   for(const p of data.providers)body+='<details><summary>'+escape(p.name)+' / '+escape(p.protocol)+(p.enabled?'':' / \u5df2\u505c\u7528')+'</summary>'+form('guardian_provider_save',csrf,providerFields(p),'\u4fdd\u5b58')+'</details>';
-  return body+'<p class="muted">新增、删除及 API、模型目录、支持的思考强度、密钥等配置由 AI 维护；这里只能选择已登记的选项。</p></section>';
+  return body+'<p class="muted">新增、删除及 API、模型目录、支持的思考强度、密钥等配置由 AI 维护；这里只能选择已登记的选项。</p></details>';
 }
 
 function dashboard(data, session, grants, rules, oauth, policy, guardian) {
@@ -226,8 +241,8 @@ function dashboard(data, session, grants, rules, oauth, policy, guardian) {
   body += globalRulesSection(rules, session.csrf);
   body += '<div class="project-search"><label>搜索项目<input id="project-search" type="search" placeholder="输入项目名或路径" autocomplete="off"></label><small class="muted">各电脑内按最近活跃排序，刷新后更新顺序。</small><small id="project-search-status" class="project-search-status" role="status"></small></div>';
   for (const env of data.environments) {
-    body += '<section><h2>'+escape(env.name || env.id)+'</h2><p class="muted">'+escape(env.id)+' · '+escape(env.state)+'</p>';
-    if(env.state !== 'normal') { body += '<p>'+escape(env.abnormal_reason || env.project_discovery_error || '机器不可用')+'</p></section>'; continue; }
+    body += panel('worker:'+env.id,env.name||env.id,{open:true,reveal:registered?.environment_id===env.id,status:env.state})+'<p class="muted">'+escape(env.id)+' · '+escape(env.state)+'</p>';
+    if(env.state !== 'normal') { body += '<p>'+escape(env.abnormal_reason || env.project_discovery_error || '机器不可用')+'</p></details>'; continue; }
     for (const p of env.projects || []) {
       const fields=hidden('environment_id',env.id)+hidden('workspace_id',p.project_id);
       const text=registered?.environment_id===env.id&&registered.workspace_id===p.project_id?handleText(registered):'';
@@ -236,7 +251,7 @@ function dashboard(data, session, grants, rules, oauth, policy, guardian) {
     const hints = env.project_directory_hints || [];
     if(hints.length) body += '<p class="muted">常用目录：'+hints.map(escape).join(' · ')+'</p>';
     body += '<form method="post" action="/">'+hidden('csrf',session.csrf)+hidden('environment_id',env.id)+
-      '<label>项目绝对路径<input name="path" placeholder="输入完整目录路径" required></label><div class="actions"><button name="action" value="register">注册项目</button></div><small>目录不存在时自动创建。</small></form></section>';
+      '<label>项目绝对路径<input name="path" placeholder="输入完整目录路径" required></label><div class="actions"><button name="action" value="register">注册项目</button></div><small>目录不存在时自动创建。</small></form></details>';
   }
   return body + '<p><a href="/">刷新列表</a></p>';
 }

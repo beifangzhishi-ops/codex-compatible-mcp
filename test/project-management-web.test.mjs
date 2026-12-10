@@ -39,6 +39,9 @@ test('project management page opens without login, accepts tracking parameters a
     assert.match(dashboard,/demo/);
     assert.match(dashboard,/C:\\中期答辩260923/);
     assert.match(dashboard,/id="project-search" type="search"/);
+    assert.match(dashboard,/<details class="management-panel" data-panel="full-access"><summary>/);
+    assert.match(dashboard,/<details class="management-panel" data-panel="global-rules"><summary>/);
+    assert.match(dashboard,/<details class="management-panel" data-panel="worker:worker" open><summary>/);
     assert.match(dashboard,/各电脑内按最近活跃排序，刷新后更新顺序。/);
     assert.ok(dashboard.indexOf('<strong>demo</strong>') < dashboard.indexOf('<strong>260923</strong>'));
     assert.match(dashboard,/\.project\[hidden\]\{display:none\}/);
@@ -187,6 +190,19 @@ test('browser copies inline, clears success and retains a manual fallback on cli
     const url='http://127.0.0.1:'+port+'/';
     const handleText='CCM 项目：demo（worker）\nworkspace_handle: 00000000-0000-4000-8000-000000000001';
     await page.goto(url);
+    const settings=page.locator('[data-panel="global-rules"]');
+    const worker=page.locator('[data-panel="worker:worker"]');
+    const other=page.locator('[data-panel="worker:other"]');
+    assert.equal(await settings.evaluate(el=>el.open),false);
+    assert.equal(await worker.evaluate(el=>el.open),true);
+    await settings.locator(':scope > summary').click();
+    await worker.locator(':scope > summary').click();
+    await other.locator(':scope > summary').click();
+    await page.waitForFunction(()=>localStorage.getItem('ccm.management.panel.global-rules')==='open'&&localStorage.getItem('ccm.management.panel.worker:worker')==='closed'&&localStorage.getItem('ccm.management.panel.worker:other')==='closed');
+    await page.reload();
+    assert.equal(await settings.evaluate(el=>el.open),true);
+    assert.equal(await worker.evaluate(el=>el.open),false);
+    assert.equal(await other.evaluate(el=>el.open),false);
     const search=page.getByRole('searchbox',{name:'搜索项目'});
     const visible=page.locator('.project:visible .project-info strong');
     await search.fill(' DEMO ');
@@ -250,6 +266,7 @@ test('browser searches and edits command rules on mobile', {skip:!process.env.CC
     browser=await chromium.launch({executablePath:process.env.CCM_TEST_MANAGEMENT_BROWSER,headless:true});
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await page.goto('http://127.0.0.1:'+port+'/');
+    await page.locator('[data-panel="execution-policy"] > summary').click();
     const search=page.getByRole('searchbox',{name:'搜索命令规则'});
     await search.fill('git');
     assert.equal(await page.locator('.execution-rule:visible').count(),1);
