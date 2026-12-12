@@ -22,7 +22,7 @@ EXPORTS = ROOT / ".cache" / "conversation"
 SHARE_ID = re.compile(r"^share:([A-Za-z0-9_.-]{1,128}):([a-f0-9]{64})$")
 LOCAL_ID = re.compile(r"^codex:([A-Za-z0-9_.-]{1,128}):([0-9a-fA-F-]{36})$")
 ACTIONS = ("import", "thread/list", "thread/read", "thread/turns/list", "thread/items/list", "export")
-TOOL_AUDIT_FIELDS = ('public_tool_record_count', 'redacted_tool_result_count')
+SOURCE_AUDIT_FIELDS = ('public_tool_record_count', 'redacted_tool_result_count', 'missing_answer_count')
 
 
 def check(value, message):
@@ -76,8 +76,8 @@ def save_atomic(path, obj):
             os.unlink(temp)
 
 
-def tool_audit_metadata(doc):
-    return {key: doc[key] for key in TOOL_AUDIT_FIELDS if key in doc}
+def source_audit_metadata(doc):
+    return {key: doc[key] for key in SOURCE_AUDIT_FIELDS if key in doc}
 
 
 def import_share(args, env):
@@ -131,14 +131,16 @@ def import_share(args, env):
     if kind == 'chatgpt-rendered':
         doc['source_completeness'] = 'rendered-messages-only'
     if kind == 'gemini':
-        doc['source_completeness'] = 'public-share-snapshot'
+        doc['missing_answer_count'] = sum(r['type'] == 'missing_answer' for r in records)
+        doc['source_completeness'] = ('partial-public-share-snapshot' if doc['missing_answer_count']
+                                      else 'public-share-snapshot')
     save_atomic(store_path(digest), doc)
     present_ids = {record["id"] for record in records}
     return {"conversation_id": f"share:{env}:{digest}", "source_type": kind,
             "revision": doc["revision"], "title": title, "total_items": len(records),
             "active_items": sum(item in present_ids for item in active),
             "imported_at": doc["imported_at"],
-            **tool_audit_metadata(doc),
+            **source_audit_metadata(doc),
             "source_completeness": doc.get('source_completeness', 'public-share-snapshot')}
 
 
@@ -194,7 +196,9 @@ def list_catalog(args, env):
                               'environment_id': env, 'title': str(doc.get('title') or '')[:240],
                               'updated_at': doc.get('imported_at'), 'imported_at': doc.get('imported_at'),
                               'branch': doc.get('branch'), 'source_url': doc.get('source_url'),
-                              'item_count': len(doc.get('records') or []), **tool_audit_metadata(doc)})
+                              'item_count': len(doc.get('records') or []),
+                              'source_completeness': doc.get('source_completeness', 'public-share-snapshot'),
+                              **source_audit_metadata(doc)})
             except (OSError, ValueError, TypeError, AttributeError):
                 skipped += 1
     if workspace:
@@ -306,7 +310,7 @@ def page(doc, args, action):
     return {"conversation_id": doc["conversation_id"], "revision": doc["revision"],
             "items": subset, "total": len(items), "returned": len(subset),
             "source_completeness": metadata(doc)['source_completeness'],
-            **tool_audit_metadata(doc),
+            **source_audit_metadata(doc),
             "next_cursor": cursor_next(doc["revision"], page_kind, direction, nxt) if nxt < len(items) else None}
 
 
@@ -322,7 +326,7 @@ def metadata(doc):
                 "local-log" if doc["source_type"] == "codex-local" else "public-share-snapshot"),
             "upstream_tool_calls_available": False if doc['source_type'] in ('chatgpt-rendered', 'gemini') else None,
             "alternative_branches_available": False if doc['source_type'] in ('chatgpt-rendered', 'gemini') else None,
-            **tool_audit_metadata(doc),
+            **source_audit_metadata(doc),
             **({"codex_home": doc["codex_home"]} if doc.get("codex_home") else {})}
 
 

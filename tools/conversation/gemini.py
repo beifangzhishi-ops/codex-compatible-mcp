@@ -104,11 +104,20 @@ def parse(payload, expected_id):
             raise ValueError("Unsupported Gemini Share turn")
         answer = next((choice for choice in choices if at(choice, 0) == selected), None)
         parts = at(answer, 1)
-        if not isinstance(selected, str) or not isinstance(parts, list) or not all(isinstance(part, str) for part in parts):
+        if not isinstance(selected, str) or not isinstance(answer, list) or len(answer) < 2:
+            raise ValueError("Unsupported Gemini Share answer")
+        if parts is None:
+            # The public snapshot retains the selected answer ID but omits its body.
+            answer_record = {"id": selected, "turn_id": tid, "role": "assistant",
+                             "type": "missing_answer", "text": "[Answer omitted by the original Gemini share]"}
+        elif isinstance(parts, list) and all(isinstance(part, str) for part in parts):
+            answer_record = {"id": selected, "turn_id": tid, "role": "assistant",
+                             "type": "message", "text": "\n".join(parts)}
+        else:
             raise ValueError("Unsupported Gemini Share answer")
         records.extend([
             {"id": tid + ":user", "turn_id": tid, "role": "user", "type": "message", "text": prompt},
-            {"id": selected, "turn_id": tid, "role": "assistant", "type": "message", "text": "\n".join(parts)},
+            answer_record,
         ])
     title = at(snapshot, 2, 1)
     return title if isinstance(title, str) and title else "Gemini shared conversation", records

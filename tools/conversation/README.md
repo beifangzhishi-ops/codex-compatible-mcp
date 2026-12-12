@@ -17,6 +17,8 @@ ChatGPT shares with serialized conversation mappings preserve upstream records a
 
 Gemini accepts `https://share.gemini.google/...`, `https://gemini.google.com/share/...`, and `https://g.co/gemini/share/...`. Official short links resolve to the canonical URL; the public RPC `ujx1Bf` returns the share snapshot. User prompts and selected assistant Markdown answers are grouped by turn, ordered by the supplied turn timestamps when present. Import returns `source_type=gemini`; full JSON includes the original public RPC snapshot. Attachment binaries and original tool executions are outside this export.
 
+When Gemini returns a selected answer ID with a null body, import preserves its turn with a `missing_answer` record and an explicit omission marker. Import, read, list and JSON exports report `missing_answer_count` and `source_completeness=partial-public-share-snapshot` when any answer is missing.
+
 The Controller checks each Worker's advertised `conversation` capability before sending any request. A Worker without the method receives no request, avoiding `unknown_method` quarantine during staggered deployments.
 
 Example inputs:

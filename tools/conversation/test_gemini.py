@@ -49,6 +49,24 @@ class GeminiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gemini.decode_rpc(")]}'\n\n[]")
 
+    def test_missing_selected_answer_preserves_turn_and_other_answers(self):
+        payload = snapshot()
+        first = payload[0][1][1]
+        first[3][0][1][1] = None
+        _, records = gemini.parse(payload, "abc123")
+        self.assertEqual([r["type"] for r in records],
+                         ["message", "missing_answer", "message", "message"])
+        self.assertEqual(records[1]["id"], first[3][3])
+        self.assertEqual(records[1]["text"], "[Answer omitted by the original Gemini share]")
+        self.assertEqual(records[2]["text"], "Second")
+        self.assertEqual(records[3]["text"], payload[0][1][0][3][0][1][1][0])
+        first[3][0][1][1] = {"unexpected": True}
+        with self.assertRaisesRegex(ValueError, "Unsupported Gemini Share answer"):
+            gemini.parse(payload, "abc123")
+        first[3][3] = "unknown-selected-id"
+        with self.assertRaisesRegex(ValueError, "Unsupported Gemini Share answer"):
+            gemini.parse(payload, "abc123")
+
     def test_redirect_rejects_unrelated_destinations(self):
         from urllib.request import Request
         with self.assertRaises(ValueError):

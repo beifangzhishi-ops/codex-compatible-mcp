@@ -117,6 +117,33 @@ class ConversationTests(unittest.TestCase):
                 if fmt == "json":
                     self.assertEqual(json.loads(contents)["source_data"]["snapshot"], snapshot())
 
+    def test_partial_gemini_share_import_read_list_and_export(self):
+        from test_gemini import snapshot
+        payload = snapshot()
+        payload[0][1][1][3][0][1][1] = None
+        with patch.object(c.gemini, "fetch", return_value=payload):
+            imported = c.execute({"action": "import", "share_url": "https://gemini.google.com/share/abc123",
+                                  "environment_id": "6v"})
+        self.assertEqual(imported["total_items"], 4)
+        args = {"conversation_id": imported["conversation_id"], "environment_id": "6v"}
+        with patch.object(c.gemini, "fetch", side_effect=RuntimeError("Offline read refetched")):
+            info = c.execute(dict(args, action="thread/read"))
+            items = c.execute(dict(args, action="thread/items/list"))
+            turns = c.execute(dict(args, action="thread/turns/list"))
+            catalog = c.execute({"action": "thread/list", "environment_id": "6v", "source": "gemini"})
+            exported = c.execute(dict(args, action="export", mode="full", format="json"))
+            data = json.loads(Path(exported["output_path"]).read_text(encoding="utf-8"))
+            for result in (imported, info, items, turns, catalog["items"][0], data["metadata"]):
+                self.assertEqual(result["missing_answer_count"], 1)
+                self.assertEqual(result["source_completeness"], "partial-public-share-snapshot")
+            self.assertEqual(items["items"][1]["type"], "missing_answer")
+            self.assertEqual(turns["items"][0]["messages"][1]["type"], "missing_answer")
+            self.assertEqual(items["items"][2]["text"], "Second")
+            self.assertEqual(data["source_data"]["snapshot"], payload)
+            exported = c.execute(dict(args, action="export", format="md"))
+            self.assertIn("[Answer omitted by the original Gemini share]",
+                          Path(exported["output_path"]).read_text(encoding="utf-8"))
+
     def test_public_share_tool_records_report_redaction_not_original_output(self):
         def node(role, text, name=None):
             return {'parent': None, 'children': [], 'message': {

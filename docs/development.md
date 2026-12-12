@@ -183,3 +183,4 @@ npm test
 The regression suite covers process exit semantics, PTY interaction, sandbox behavior, long-running sessions, oversized MCP results, multi-Worker routing, disconnect cleanup, patch preflight verification, workspace and symlink/junction boundaries, image validation, and MCP end-to-end calls.
 
 See [PROJECT.md](../PROJECT.md) for architecture decisions, Codex source-alignment notes, and the performance-first roadmap.
+Gemini public Share RPC compatibility (2026-12-12): live mixed conversations can contain a selected answer with a null body followed by a normal text answer; the public page also omits the first answer. Preserve the selected ID and turn, emit a `missing_answer` marker and retain the raw RPC snapshot. Unexpected non-null structures or unresolved selected IDs remain parser errors.
