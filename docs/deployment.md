@@ -229,7 +229,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall-ccm-
 
 For a standalone Windows Remote Worker, create its machine-local root
 `ccm.config.json` from the tracked `ccm.config.example.json` and customize
-`worker.env`, `worker.child_env` and `codex.home`. The root JSON is the only
+`worker.env`, `worker.child_env` and `codex.homes`. The root JSON is the only
 CCM runtime configuration; each machine keeps its own ignored file.
 
 Set at least `CCM_WORKER_HUB_CONNECT_HOST`; normally also give the Worker a stable `CCM_ENVIRONMENT_ID`. `CCM_WORKSPACE` is a Worker bootstrap workspace seed and is not a GPT-visible default project. Then install and inspect the Worker task:
@@ -321,8 +321,8 @@ neither OAuth nor Controller credentials are injected into shell children.
 file. It is ignored by Git and can differ between 6v and noha.
 `ccm.config.example.json` is the tracked template. Configuration version 1
 includes `controller`, `worker`, `restart_allowlist`,
-`worker_quarantine_errors`, and `codex.home` (used by the conversation
-reader). General command authorization is stored separately in the
+`worker_quarantine_errors`, and `codex.homes` (used by the conversation
+reader, an array of absolute Home paths on that Worker; null selects CODEX_HOME or the user default). For multiple profiles, list each Home, for example the desktop Home and the separate CodexMobileUI Home. Changes apply to the next conversation request without a restart. General command authorization is stored separately in the
 protected Controller Codex Starlark `.rules` file, not in the machine
 configuration. Bootstrap secrets stay in private local configuration.
 

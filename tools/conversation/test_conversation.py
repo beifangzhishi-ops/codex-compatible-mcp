@@ -43,7 +43,7 @@ class ConversationTests(unittest.TestCase):
                        'imported_at': f'2026-01-01T00:00:0{i}.123456+00:00', 'records': [{'text': 'body must not appear'}]}
                 (store / (str(i) * 64 + '.json')).write_text(json.dumps(doc), encoding='utf-8')
             (store / ('f' * 64 + '.json')).write_text('bad json', encoding='utf-8')
-            with patch.object(c, 'STORE', store), patch.object(c, 'codex_home', return_value=home):
+            with patch.object(c, 'STORE', store), patch.object(c, 'codex_homes', return_value=[home]):
                 args = {'action': 'thread/list', 'environment_id': '6v'}
                 first = c.execute(dict(args, limit=2))
                 self.assertEqual(first['total'], 6)
@@ -61,6 +61,39 @@ class ConversationTests(unittest.TestCase):
                 second = c.execute(dict(args, source='chatgpt', after=[1767225601123, 'share:6v:' + '1' * 64]))
                 self.assertEqual([item['conversation_id'] for item in second['items']], ['share:6v:' + '0' * 64])
                 self.assertEqual(c.execute(dict(args, source='chatgpt', sort_direction='asc'))['items'][0]['source_type'], 'chatgpt')
+
+    def test_multiple_homes_list_read_and_duplicate_uuid(self):
+        with catalog_fixture(self.root) as root:
+            homes = [root / 'desktop', root / 'mobile']
+            ids = ['01a1ad26-84a2-7b91-87bc-32b31a875889', '01a1ad26-84a2-7b91-87bc-32b31a875888']
+            files = []
+            for home, thread in zip(homes, ids):
+                folder = home / 'sessions'
+                folder.mkdir(parents=True)
+                file = folder / ('rollout-' + thread + '.jsonl')
+                file.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': thread}}) + '\n', encoding='utf-8')
+                files.append(file)
+            with patch.object(c, 'configuration', return_value={'codex': {'homes': [str(h) for h in homes] + [str(homes[0])]}}):
+                self.assertEqual(c.codex_homes(), homes)
+                args = {'environment_id': '6v'}
+                result = c.execute(dict(args, action='thread/list', source='codex'))
+                self.assertEqual(result['total'], 2)
+                self.assertEqual({x['codex_home'] for x in result['items']}, {str(h) for h in homes})
+                info = c.execute(dict(args, action='thread/read', conversation_id=ids[1]))
+                self.assertEqual(info['codex_home'], str(homes[1]))
+                shutil.copyfile(files[1], homes[0] / 'sessions' / files[1].name)
+                with self.assertRaisesRegex(ValueError, 'Duplicate Codex thread UUID'):
+                    c.execute(dict(args, action='thread/read', conversation_id=ids[1]))
+                result = c.execute(dict(args, action='thread/list', source='codex'))
+                self.assertEqual(result['total'], 1)
+                self.assertEqual(result['skipped'], 1)
+
+    def test_home_configuration_validation(self):
+        with patch.object(c, 'configuration', return_value={'codex': {'homes': ['relative']}}):
+            with self.assertRaisesRegex(ValueError, 'absolute paths'):
+                c.codex_homes()
+        with patch.object(c, 'configuration', return_value={'codex': {'homes': []}}):
+            self.assertEqual(c.codex_homes(), [])
 
     def test_gemini_import_read_list_and_export(self):
         from test_gemini import snapshot
@@ -264,7 +297,7 @@ class ConversationTests(unittest.TestCase):
         folder = home / "sessions" / "2026" / "11" / "06"
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ("rollout-2026-11-06T03-19-05-" + thread_id + ".jsonl")
-        (self.root / "ccm.config.json").write_text(json.dumps({"codex": {"home": str(home)}}))
+        (self.root / "ccm.config.json").write_text(json.dumps({"codex": {"homes": [str(home)]}}))
         rows = [
             {"type": "session_meta", "payload": {"id": thread_id, "cli_version": "test"}},
             {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-a"}},

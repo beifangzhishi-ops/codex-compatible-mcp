@@ -35,10 +35,18 @@ def configuration():
     return json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
 
 
-def codex_home():
-    home = (configuration().get("codex") or {}).get("home") or os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
-    check(isinstance(home, str) and Path(home).is_absolute(), "codex.home must be absolute")
-    return Path(home).resolve()
+def codex_homes():
+    homes = (configuration().get("codex") or {}).get("homes")
+    if homes is None:
+        homes = [os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")]
+    check(isinstance(homes, list), "codex.homes must be an array of absolute paths")
+    roots = []
+    for home in homes:
+        check(isinstance(home, str) and Path(home).is_absolute(), "codex.homes entries must be absolute paths")
+        root = Path(home).resolve()
+        if root not in roots:
+            roots.append(root)
+    return roots
 
 
 def canonical_url(url):
@@ -150,7 +158,7 @@ def load(args, env):
         match = LOCAL_ID.fullmatch(ref)
         check(match is not None, "Invalid conversation ID")
         check(match[1] == env, "Codex conversation belongs to another environment")
-        doc = codex.local_history(match[2], codex_home())
+        doc = codex.local_history(match[2], codex_homes())
     doc["conversation_id"] = ref
     doc["environment_id"] = env
     return doc
@@ -166,7 +174,7 @@ def list_catalog(args, env):
     check(workspace is None or isinstance(workspace, str), 'Invalid workspace filter')
     items, skipped = [], 0
     if source in ('all', 'codex'):
-        local, skipped = codex.list_local(codex_home(), env)
+        local, skipped = codex.list_local(codex_homes(), env)
         items.extend(local)
     if source != 'codex' and not workspace and STORE.is_dir():
         for file in STORE.glob('*.json'):
@@ -314,7 +322,8 @@ def metadata(doc):
                 "local-log" if doc["source_type"] == "codex-local" else "public-share-snapshot"),
             "upstream_tool_calls_available": False if doc['source_type'] in ('chatgpt-rendered', 'gemini') else None,
             "alternative_branches_available": False if doc['source_type'] in ('chatgpt-rendered', 'gemini') else None,
-            **tool_audit_metadata(doc)}
+            **tool_audit_metadata(doc),
+            **({"codex_home": doc["codex_home"]} if doc.get("codex_home") else {})}
 
 
 def export(doc, args):

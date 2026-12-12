@@ -82,67 +82,87 @@ def share_records(snapshot):
     return records
 
 
-def find_local(thread_id, home):
+def session_bases(home):
+    for name in ('sessions', 'archived_sessions'):
+        base = home / name
+        if base.is_dir():
+            if not base.resolve().is_relative_to(home):
+                raise ValueError('Codex session directory escapes its home')
+            yield base
+
+
+def find_local(thread_id, homes):
     thread_id = thread_uuid(thread_id)
-    matches = []
-    for base in (home / 'sessions', home / 'archived_sessions'):
-        if not base.is_dir():
-            continue
-        for path in base.rglob('*.jsonl'):
-            if path.name.lower().endswith(thread_id + '.jsonl'):
-                resolved = path.resolve()
-                if not resolved.is_relative_to(base.resolve()):
-                    raise ValueError('Codex session path escapes its home')
-                matches.append(resolved)
+    matches = {}
+    for home in homes:
+        for base in session_bases(home):
+            for path in base.rglob('*.jsonl'):
+                if path.name.lower().endswith(thread_id + '.jsonl'):
+                    resolved = path.resolve()
+                    if not resolved.is_relative_to(base.resolve()):
+                        raise ValueError('Codex session path escapes its home')
+                    matches[resolved] = home
     if len(matches) != 1:
-        raise ValueError('Codex thread not found' if not matches else 'Duplicate Codex thread UUID')
-    return matches[0]
+        raise ValueError('Codex thread not found in configured homes' if not matches else 'Duplicate Codex thread UUID across session files')
+    return next(iter(matches.items()))
 
 
-def list_local(home, env):
+def list_local(homes, env):
     """Read only session headers, native titles and file metadata, not full rollouts."""
-    titles = {}
-    index = home / 'session_index.jsonl'
-    if index.is_file() and index.resolve().is_relative_to(home.resolve()):
-        with index.open(encoding='utf-8') as stream:
-            for line in stream:
-                try:
-                    row = json.loads(line)
-                    if isinstance(row.get('thread_name'), str):
-                        titles[row['id']] = row['thread_name'][:240]
-                except (ValueError, KeyError, AttributeError):
-                    continue
     items, skipped = {}, 0
-    duplicates = set()
-    for base in (home / 'sessions', home / 'archived_sessions'):
-        if not base.is_dir():
+    duplicates, seen_paths = set(), set()
+    for home in homes:
+        if not home.is_dir():
+            skipped += 1
             continue
-        for file in base.rglob('*.jsonl'):
-            thread_id = file.stem[-36:].lower()
-            if not UUID.fullmatch(thread_id):
-                continue
-            try:
-                if not file.resolve().is_relative_to(base.resolve()):
-                    raise ValueError('Session path escapes home')
-                with file.open('rb') as stream:
-                    row = json.loads(stream.readline(2 * 1024 * 1024))
-                meta = row.get('payload') or {}
-                if row.get('type') != 'session_meta' or thread_uuid(meta.get('id')) != thread_id:
-                    raise ValueError('Invalid session header')
-                stat = file.stat()
-                if thread_id in items or thread_id in duplicates:
-                    items.pop(thread_id, None)
-                    duplicates.add(thread_id)
-                    raise ValueError('Duplicate Codex thread UUID')
-                items[thread_id] = {
-                    'source_type': 'codex-local', 'conversation_id': f'codex:{env}:{thread_id}',
-                    'environment_id': env, 'title': titles.get(thread_id) or 'Codex ' + thread_id,
-                    'created_at': meta.get('timestamp') or row.get('timestamp'),
-                    'updated_at': datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-                    'cwd': meta.get('cwd'), 'archived': base.name == 'archived_sessions',
-                }
-            except (OSError, ValueError, AttributeError, TypeError):
-                skipped += 1
+        titles = {}
+        index = home / 'session_index.jsonl'
+        try:
+            if index.is_file() and index.resolve().is_relative_to(home):
+                with index.open(encoding='utf-8') as stream:
+                    for line in stream:
+                        try:
+                            row = json.loads(line)
+                            if isinstance(row.get('thread_name'), str):
+                                titles[row['id']] = row['thread_name'][:240]
+                        except (ValueError, KeyError, AttributeError):
+                            continue
+            bases = list(session_bases(home))
+        except (OSError, ValueError):
+            skipped += 1
+            continue
+        for base in bases:
+            for file in base.rglob('*.jsonl'):
+                thread_id = file.stem[-36:].lower()
+                if not UUID.fullmatch(thread_id):
+                    continue
+                try:
+                    resolved = file.resolve()
+                    if not resolved.is_relative_to(base.resolve()):
+                        raise ValueError('Session path escapes home')
+                    if resolved in seen_paths:
+                        continue
+                    seen_paths.add(resolved)
+                    with file.open('rb') as stream:
+                        row = json.loads(stream.readline(2 * 1024 * 1024))
+                    meta = row.get('payload') or {}
+                    if row.get('type') != 'session_meta' or thread_uuid(meta.get('id')) != thread_id:
+                        raise ValueError('Invalid session header')
+                    stat = file.stat()
+                    if thread_id in items or thread_id in duplicates:
+                        items.pop(thread_id, None)
+                        duplicates.add(thread_id)
+                        raise ValueError('Duplicate Codex thread UUID')
+                    items[thread_id] = {
+                        'source_type': 'codex-local', 'conversation_id': f'codex:{env}:{thread_id}',
+                        'environment_id': env, 'codex_home': str(home),
+                        'title': titles.get(thread_id) or 'Codex ' + thread_id,
+                        'created_at': meta.get('timestamp') or row.get('timestamp'),
+                        'updated_at': datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                        'cwd': meta.get('cwd'), 'archived': base.name == 'archived_sessions',
+                    }
+                except (OSError, ValueError, AttributeError, TypeError):
+                    skipped += 1
     return list(items.values()), skipped
 
 
@@ -166,9 +186,9 @@ def local_text(payload):
     return ''
 
 
-def local_history(thread_id, home):
+def local_history(thread_id, homes):
     thread_id = thread_uuid(thread_id)
-    path = find_local(thread_id, home)
+    path, home = find_local(thread_id, homes)
     stat = path.stat()
     records, turn, turns, metadata = [], None, [], {}
     with path.open('rb') as stream:
@@ -198,6 +218,6 @@ def local_history(thread_id, home):
         'source_type': 'codex-local', 'title': 'Codex ' + thread_id,
         'records': records, 'meta': metadata, 'turn_ids': turns,
         'revision': fingerprint + ':' + str(stat.st_dev) + ':' + str(stat.st_ino),
-        'thread_id': thread_id, 'source_path': str(path), 'file_bytes': stat.st_size,
+        'thread_id': thread_id, 'codex_home': str(home), 'source_path': str(path), 'file_bytes': stat.st_size,
         'last_modified_at': datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
     }
